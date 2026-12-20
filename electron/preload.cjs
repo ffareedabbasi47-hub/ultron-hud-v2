@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('ultronNative', {
   connectorToggle: (id, enabled) => ipcRenderer.invoke('ultron:connectors-toggle', { id, enabled }),
   connectorDisconnect: (id) => ipcRenderer.invoke('ultron:connectors-disconnect', id),
   connectorTest: (id) => ipcRenderer.invoke('ultron:connectors-test', id),
+  connectorSignIn: (payload) => ipcRenderer.invoke('ultron:connector-signin', payload),
+  connectorOpen: (payload) => ipcRenderer.invoke('ultron:connector-open', payload),
   saveApiKey: (key) => ipcRenderer.invoke('ultron:vault-save-key', key),
   loadApiKey: () => ipcRenderer.invoke('ultron:vault-load-key'),
   captureScreen: (opts) => ipcRenderer.invoke('ultron:capture-screen', opts),

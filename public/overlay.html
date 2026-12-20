@@ -100,11 +100,7 @@
 </head>
 <body>
   <div id="halo" class="halo"></div>
-  <div id="pill" class="pill">
-    <span class="dot"></span>
-    <span id="statusText">ULTRON SKYDIVE LIVE</span>
-    <span class="hint">• Alt+Shift+X stop</span>
-  </div>
+  <!-- Top status pill removed — all compact live status now shows BELOW the floating ULTRON Pet! -->
   <div id="reticle" class="reticle">
     <span class="corner tl"></span><span class="corner tr"></span>
     <span class="corner bl"></span><span class="corner br"></span>
@@ -118,8 +114,6 @@
   </svg>
   <script>
     const halo = document.getElementById('halo');
-    const pill = document.getElementById('pill');
-    const statusText = document.getElementById('statusText');
     const reticle = document.getElementById('reticle');
     const callout = document.getElementById('callout');
     const calloutTitle = document.getElementById('calloutTitle');
@@ -135,8 +129,6 @@
           document.documentElement.style.setProperty('--accent', payload.accent + '88');
         }
         halo.classList.toggle('active', Boolean(payload.active));
-        pill.classList.toggle('active', Boolean(payload.active));
-        if (payload.status) statusText.textContent = payload.status;
 
         if (payload.reticle) {
           const { x, y, w, h, label, sub } = payload.reticle;

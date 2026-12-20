@@ -110,11 +110,13 @@ export interface NativeBridge {
   onTopBarAction?: (cb: (action: 'toggle-pause' | 'toggle-pet' | 'stop' | 'show-hud') => void) => () => void;
   updatePet?: (payload: PetPayload) => Promise<boolean>;
   onPetAction?: (cb: (action: 'toggle-pause' | 'hide-pet' | 'stop' | 'show-hud') => void) => () => void;
-  connectorsList?: () => Promise<Record<string, { id: string; enabled: boolean; configured: boolean; statusMessage?: string; lastTestedOk?: boolean; maskedFields?: Record<string, string> }>>;
+  connectorsList?: () => Promise<Record<string, { id: string; enabled: boolean; configured: boolean; signedIn?: boolean; statusMessage?: string; lastTestedOk?: boolean; maskedFields?: Record<string, string> }>>;
   connectorSave?: (id: string, fields: Record<string, string>) => Promise<boolean>;
   connectorToggle?: (id: string, enabled: boolean) => Promise<boolean>;
   connectorDisconnect?: (id: string) => Promise<boolean>;
   connectorTest?: (id: string) => Promise<{ ok: boolean; message: string }>;
+  connectorSignIn?: (payload: { id: string; url: string; name: string }) => Promise<boolean>;
+  connectorOpen?: (payload: { url: string; name: string }) => Promise<boolean>;
   saveApiKey: (key: string) => Promise<boolean>;
   loadApiKey: () => Promise<{ key: string; encrypted: boolean }>;
   captureScreen: (opts?: { hideSelf?: boolean }) => Promise<string | null>;

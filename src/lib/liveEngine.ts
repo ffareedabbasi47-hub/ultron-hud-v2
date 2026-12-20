@@ -277,9 +277,9 @@ Rules:
               automaticActivityDetection: {
                 disabled: false,
                 startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
-                endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                prefixPaddingMs: 120,
-                silenceDurationMs: 750,
+                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+                prefixPaddingMs: 40,
+                silenceDurationMs: 320,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
@@ -460,7 +460,8 @@ Rules:
       tail = comp;
     }
 
-    const node = this.micCtx.createScriptProcessor(4096, 1, 1);
+    // Ultra-low latency 1024-sample frame (~21ms @ 48kHz, down from 85ms!)
+    const node = this.micCtx.createScriptProcessor(1024, 1, 1);
     const sink = this.micCtx.createGain();
     sink.gain.value = 0;
     this.micNode = node;
@@ -488,9 +489,9 @@ Rules:
 
       if (aboveGate) {
         speechStreak++;
-        // Require 2 consecutive frames (~170ms real voice onset) to kill fan/click/cough phantoms!
+        // 2 consecutive 21ms frames (~42ms onset) kills clicks/pops with near-zero lag!
         if (speechStreak >= 2) {
-          holdFrames = 6; // keep tail open ~500ms so trailing consonants stay crystal clear
+          holdFrames = 14; // keep tail open ~300ms for crisp trailing consonants
           this.lastUserSpeechAt = performance.now();
           this.awaitingFirstAudio = true;
         }
@@ -585,10 +586,15 @@ Rules:
   private startScreenStreaming() {
     if (this.screenTimer !== null) return;
     const sendFrame = async () => {
-      // Don't spam frames while paused or while executing a tool call!
+      // NEVER choke real-time audio WebSocket while user/AI is speaking or a tool is executing!
+      const busyAudio =
+        this.awaitingFirstAudio ||
+        performance.now() < this.aiSpeakingUntil ||
+        performance.now() - this.lastUserSpeechAt < 1200;
       if (
         this.paused ||
         this.executingTool ||
+        busyAudio ||
         !this.ws ||
         this.ws.readyState !== WebSocket.OPEN ||
         !window.ultronNative?.captureScreen
@@ -598,7 +604,7 @@ Rules:
       const frame = await window.ultronNative.captureScreen({ hideSelf: false });
       if (frame) this.sendImageDataUrl(frame);
     };
-    this.screenTimer = window.setInterval(sendFrame, 3200);
+    this.screenTimer = window.setInterval(sendFrame, 5500);
   }
 
   private enqueuePcm24(base64: string) {
@@ -623,8 +629,8 @@ Rules:
     src.start(startAt);
     this.nextPlayTime = startAt + audioBuf.duration;
 
-    // Generous 650ms speaker echo tail prevents AI voice feedback & duplicate replies completely!
-    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 650;
+    // Tight 240ms speaker echo tail (native hardware echoCancellation handles speaker bleed!)
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 240;
     this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, performance.now() + remainingMs);
 
     this.playSources.push(src);
