@@ -34,13 +34,14 @@ const DEFAULT_SETTINGS: GeminiSettings = {
   micDeviceId: '',
   voiceFilter: true,
   echoGuard: true,
-  noiseGate: 0.014,
+  noiseGate: 0.026,
   liveScreenVision: true,
   cursorControl: true,
   voiceInterrupt: true,
   handsFreeVoice: true,
   voiceReplyTts: true,
   autoSkydive: true,
+  petEnabled: true,
   soundEffects: true,
   theme: 'ultron', // Exact OpenUltron native red
   avatarMode: 'orb',
@@ -99,24 +100,48 @@ export default function App() {
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
   }, []);
 
-  // Sync floating Top Status Bar live!
+  // Sync clean BUTTON-ONLY Top Bar + Draggable Floating ULTRON Pet (live status text BELOW Pet!)
   useEffect(() => {
     const pal = getThemePalette(settings.theme);
+    const petVisible = settings.petEnabled && !miniMode;
+    const petMode = livePaused
+      ? 'paused'
+      : speaking
+      ? 'speaking'
+      : busy
+      ? 'working'
+      : liveActive
+      ? 'listening'
+      : 'idle';
+    const petStatus = livePaused
+      ? 'Paused'
+      : speaking
+      ? 'Speaking…'
+      : busy
+      ? 'Working on task…'
+      : liveActive
+      ? micTxKbps > 0
+        ? `Listening • ${micTxKbps.toFixed(0)} KB/s`
+        : liveDetail || 'Listening…'
+      : '';
+
     window.ultronNative?.updateTopBar?.({
       visible: liveActive,
       accent: pal.primaryHex,
       paused: livePaused,
       speaking,
+      petVisible,
       level: speaking ? aiLevel : micLevel,
-      status: livePaused
-        ? 'PAUSED'
-        : speaking
-        ? 'SPEAKING…'
-        : micTxKbps > 0
-        ? `LISTENING • ${micTxKbps.toFixed(0)} KB/s`
-        : liveDetail || 'LISTENING',
     });
-  }, [liveActive, livePaused, speaking, aiLevel, micLevel, micTxKbps, liveDetail, settings.theme]);
+    window.ultronNative?.updatePet?.({
+      visible: petVisible,
+      mode: petMode,
+      status: petStatus,
+      accent: pal.primaryHex,
+      avatarMode: settings.avatarMode,
+      level: speaking ? aiLevel : micLevel,
+    });
+  }, [liveActive, livePaused, speaking, busy, aiLevel, micLevel, micTxKbps, liveDetail, settings.theme, settings.petEnabled, settings.avatarMode, miniMode]);
 
   // Keep live audio filter options updated on the fly!
   useEffect(() => {
@@ -277,17 +302,24 @@ export default function App() {
     pushToast('Stopped');
   }, [pushToast]);
 
-  // Listen to floating Top Status Bar buttons (PAUSE / HUD / STOP)!
+  // Listen to floating Top Status Bar & Pet buttons (PAUSE / PET / HUD / STOP)!
   useEffect(() => {
-    if (!window.ultronNative?.onTopBarAction) return;
-    return window.ultronNative.onTopBarAction((action) => {
+    const handleAction = (action: string) => {
       if (action === 'toggle-pause') handleTogglePause();
+      else if (action === 'toggle-pet') setSettings((s) => ({ ...s, petEnabled: !s.petEnabled }));
+      else if (action === 'hide-pet') setSettings((s) => ({ ...s, petEnabled: false }));
       else if (action === 'stop') handleKillSwitch();
       else if (action === 'show-hud') {
         setMini(false);
         setActiveView('command');
       }
-    });
+    };
+    const offTop = window.ultronNative?.onTopBarAction?.(handleAction);
+    const offPet = window.ultronNative?.onPetAction?.(handleAction);
+    return () => {
+      offTop?.();
+      offPet?.();
+    };
   }, [handleTogglePause, handleKillSwitch, setMini]);
 
   const toggleLiveVoice = useCallback(async () => {
@@ -348,8 +380,17 @@ export default function App() {
         if (!text.trim()) return;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
-          if (last && last.role === role && Date.now() - Number(last.id.split('-')[1] || 0) < 4000) {
-            return [...prev.slice(0, -1), { ...last, text: `${last.text}${text}` }];
+          const normIncoming = text.trim().toLowerCase();
+          if (last && last.role === role) {
+            const age = Date.now() - Number(last.id.split('-')[1] || 0);
+            const normLast = last.text.trim().toLowerCase();
+            // Hard dedup: suppress exact duplicate replay or repeated suffix
+            if (age < 8000 && normIncoming.length >= 10 && (normLast === normIncoming || normLast.endsWith(normIncoming))) {
+              return prev;
+            }
+            if (age < 4000) {
+              return [...prev.slice(0, -1), { ...last, text: `${last.text}${text}` }];
+            }
           }
           return [...prev, { id: `${role}-${Date.now()}`, role, text, timestamp: nowStamp(), mode }];
         });
@@ -511,7 +552,7 @@ export default function App() {
           screenDataUrl: freshFrame,
           shouldAbort: () => abortAgentRef.current,
           onToolStep: (step) => {
-            if (!step.result && ['open_app', 'focus_window', 'click_at', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'manage_file', 'run_command'].includes(step.tool)) {
+            if (!step.result && ['open_app', 'focus_window', 'click_at', 'click_element', 'ui_elements', 'windows_setting', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'office_outlook', 'connector_exec', 'manage_file', 'run_command'].includes(step.tool)) {
               triggerAutoSkydive(`ULTRON • ${step.tool.toUpperCase()}`);
             }
             const detail = Object.entries(step.args).map(([k, v]) => `${k}: ${String(v).slice(0, 28)}`).join(' • ') || 'Running';

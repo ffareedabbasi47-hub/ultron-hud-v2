@@ -14,7 +14,10 @@ import {
   Volume2,
   Pin,
   RefreshCw,
+  Plug,
+  Sparkles,
 } from 'lucide-react';
+import { ConnectorsPanel } from './ConnectorsPanel';
 import type { GeminiSettings, LiveModelInfo } from '../types/ultron';
 import { FALLBACK_MODELS } from '../lib/scenarios';
 import { THEME_LIST } from '../lib/themes';
@@ -88,6 +91,7 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
   const [reveal, setReveal] = useState(false);
   const [copied, setCopied] = useState(false);
   const [mics, setMics] = useState<MicDeviceInfo[]>([]);
+  const [tab, setTab] = useState<'core' | 'connectors'>('core');
 
   const refreshMics = async () => {
     try {
@@ -135,6 +139,36 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
             <ArrowRight className="w-3.5 h-3.5" />
           </MagneticButton>
         </div>
+
+        {/* Settings Sub-Navigation */}
+        <div className="flex items-center gap-1.5 p-1 rounded-full bg-white/[0.03] border border-white/[0.08] w-fit">
+          {[
+            { id: 'core' as const, label: 'Core, Voice & Themes', icon: Sparkles },
+            { id: 'connectors' as const, label: 'Connectors', icon: Plug },
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => { sfx.tick(); setTab(t.id); }}
+                className={`px-3.5 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[rgba(var(--ultron-accent-rgb),0.2)] border border-[rgba(var(--ultron-accent-rgb),0.55)] text-[#F4F6F9]'
+                    : 'border border-transparent text-[#8B97A5] hover:text-[#F4F6F9]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {tab === 'connectors' ? (
+          <ConnectorsPanel />
+        ) : (
+        <>
 
         {/* Status Bar */}
         <div className="glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
@@ -389,6 +423,7 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pb-2">
           {[
             { key: 'autoSkydive' as const, title: 'Auto-Skydive Overlay', desc: 'Project overlay on laptop tasks', icon: Monitor },
+            { key: 'petEnabled' as const, title: 'Floating ULTRON Pet', desc: 'Draggable mini-model + live status below', icon: Sparkles },
             { key: 'liveScreenVision' as const, title: 'Stream Screen Live', desc: 'Send frames to Live Voice', icon: Monitor },
             { key: 'cursorControl' as const, title: 'Direct PC Execution', desc: 'No click confirmation popups', icon: MousePointerClick },
             { key: 'voiceInterrupt' as const, title: 'Voice Barge-In', desc: 'Interrupt mid-sentence', icon: Mic },
@@ -416,6 +451,8 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
             );
           })}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

@@ -101,6 +101,11 @@ const VISUAL_TOOLS = new Set([
   'office_word',
   'office_excel',
   'office_powerpoint',
+  'office_outlook',
+  'connector_exec',
+  'ui_elements',
+  'click_element',
+  'windows_setting',
   'manage_file',
   'run_command',
 ]);
@@ -124,10 +129,13 @@ export class GeminiLiveEngine {
   private executingTool = false;
   private aiSpeakingUntil = 0;
   private executedCallIds = new Set<string>();
+  private completedActionTimes = new Map<string, number>();
+  private lastAiTranscriptNorm = '';
+  private lastAiTranscriptAt = 0;
   private options = {
     voiceFilter: true,
     echoGuard: true,
-    noiseGate: 0.012,
+    noiseGate: 0.026,
   };
   private callbacks: LiveEngineCallbacks;
 
@@ -185,6 +193,9 @@ export class GeminiLiveEngine {
     this.lastUserSpeechAt = 0;
     this.awaitingFirstAudio = false;
     this.executedCallIds.clear();
+    this.completedActionTimes.clear();
+    this.lastAiTranscriptNorm = '';
+    this.lastAiTranscriptAt = 0;
     this.callbacks.onState('connecting', 'Opening mic…');
 
     try {
@@ -200,7 +211,8 @@ export class GeminiLiveEngine {
       const audioConstraint: MediaTrackConstraints = {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
+        // Disable AGC so Windows doesn't boost silent room fan/hiss into fake speech!
+        autoGainControl: false,
         channelCount: 1,
         ...(params.micDeviceId ? { deviceId: { exact: params.micDeviceId } } : {}),
       };
@@ -250,22 +262,24 @@ Rules:
 2. **Concise action replies:** Koi kaam / task / MS Office file complete karne ke baad **SIRF 3-4 short lines** me summary de (kya banaya, highlights, saved path). Poora content repeat mat kar!
 3. **Detailed answers only when asked:** Bade/detailed jawab SIRF tab de jab user koi deep explanation, coding, study topic, ya reasoning sawal pooche.
 4. **Pro MS Office Mastery (Live + Verified Save):**
-   - PowerPoint (\`office_powerpoint\`): 16:9 designer theme (\`midnight\`, \`corporate\`, \`executive\`, \`emerald\`, \`ultron\`, \`ocean\`, \`crimson\`) + varied layouts (\`title\`, \`section\`, \`cards\`, \`two_column\`, \`stats\`, \`timeline\`, \`table\`, \`chart\`, \`bullets\`, \`closing\`) + speaker notes. Kabhi plain text slides mat bana!
-   - Word (\`office_word\`): Structured \`blocks\` (\`cover\`, \`kpi_row\`, \`heading1\`, \`heading2\`, \`callout\`, \`bullets\`, \`table\`) + theme.
-   - Excel (\`office_excel\`): \`sheets\` with title banner, \`kpis\` (formulas), \`totalsRow\`, \`columnFormats\`, aur embedded \`charts\`.
+   - PowerPoint (\`office_powerpoint\`): 16:9 gradient designer theme + 16 layouts (\`title\`, \`agenda\`, \`section\`, \`stats\`, \`big_number\`, \`cards\`, \`two_column\`, \`swot\`, \`timeline\`, \`funnel\`, \`comparison_matrix\`, \`chart\`, \`quote\`, \`bullets\`, \`closing\`) + speaker notes.
+   - Word (\`office_word\`): Structured \`blocks\` (\`cover\`, \`kpi_row\`, \`heading1/2\`, \`callout\`, \`bullets\`, \`table\`, \`signature\`) + optional \`watermark\`/\`includeToc\`/\`exportPdf\`.
+   - Excel (\`office_excel\`): \`sheets\` with title banner, \`kpis\` (formulas), \`totalsRow\`, \`freezeHeader\`, \`conditionalFormatting\`, \`columnFormats\`, charts, optional \`exportPdf\`.
+   - Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`): Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Webhook.
+   - **STRICT NO-REPEAT:** Ek kaam ya sawaal ka jawab SIRF EK BAAR de — complete batane ke baad dobaara mat bol!
    - Confirm save ONLY when tool returns \`ok: true\` and exact \`path\`.
-5. **Full PC Control:** \`run_command\`, \`manage_file\`, \`focus_window\`, \`open_app\`, aur DPI-accurate \`click_at\` (\`normalized=true\` after \`capture_screen\`) use kar. Tasks poora complete kar, duplicate jawab mat de!
-6. Silence ya background noise par chup reh.`,
+5. **Full PC Control & Exact Clicking:** Settings badalne ke liye direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, \`app_close\`, etc.). Kisi button par click karne se pehle \`ui_elements\` se real button names dekho aur **\`click_element(name)\`** se 100% accurately click kar!
+6. **STRICT SILENCE RULE:** Jab tak clear real human speech na ho, bilkul CHUP reh — noise/breath/fan par kabhi reply mat kar!`,
                 },
               ],
             },
             realtimeInputConfig: {
               automaticActivityDetection: {
                 disabled: false,
-                startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+                startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
                 endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                prefixPaddingMs: 80,
-                silenceDurationMs: 650,
+                prefixPaddingMs: 120,
+                silenceDurationMs: 750,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
@@ -298,10 +312,22 @@ Rules:
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
           }
           if (sc.inputTranscription?.text) {
-            this.callbacks.onTranscript('user', String(sc.inputTranscription.text));
+            const uTxt = String(sc.inputTranscription.text);
+            // Ignore phantom 1-char / symbol-only noise transcriptions
+            if (/[a-zA-Z0-9\u0900-\u097F]{2,}/.test(uTxt)) {
+              this.callbacks.onTranscript('user', uTxt);
+            }
           }
           if (sc.outputTranscription?.text) {
-            this.callbacks.onTranscript('ultron', String(sc.outputTranscription.text));
+            const rawTxt = String(sc.outputTranscription.text);
+            const norm = rawTxt.trim().toLowerCase().replace(/\s+/g, ' ');
+            const nowMs = Date.now();
+            // Suppress exact duplicate AI transcript replays within 6s
+            if (!(norm.length >= 12 && norm === this.lastAiTranscriptNorm && nowMs - this.lastAiTranscriptAt < 6000)) {
+              this.lastAiTranscriptNorm = norm;
+              this.lastAiTranscriptAt = nowMs;
+              this.callbacks.onTranscript('ultron', rawTxt);
+            }
           }
           const parts: Array<Record<string, unknown>> = sc.modelTurn?.parts || [];
           for (const part of parts) {
@@ -331,11 +357,27 @@ Rules:
           try {
             for (const fc of toolCall.functionCalls) {
               const callKey = fc.id || `${fc.name}-${JSON.stringify(fc.args || {})}`;
-              if (this.executedCallIds.has(callKey)) continue; // DEDUP! Never run same tool call twice
+              const actionHash = `${fc.name}:${JSON.stringify(fc.args || {})}`;
+              const lastDoneAt = this.completedActionTimes.get(actionHash) || 0;
+              if (this.executedCallIds.has(callKey) || Date.now() - lastDoneAt < 18000) {
+                if (fc.id) {
+                  responses.push({
+                    id: fc.id,
+                    name: fc.name,
+                    response: { ok: true, deduped: true, note: 'Already executed — do NOT repeat announcement.' },
+                  });
+                }
+                continue; // HARD DEDUP! Never run or announce same action twice!
+              }
               this.executedCallIds.add(callKey);
+              this.completedActionTimes.set(actionHash, Date.now());
               if (this.executedCallIds.size > 120) {
                 const first = this.executedCallIds.values().next().value;
                 if (first) this.executedCallIds.delete(first);
+              }
+              if (this.completedActionTimes.size > 80) {
+                const firstK = this.completedActionTimes.keys().next().value;
+                if (firstK) this.completedActionTimes.delete(firstK);
               }
 
               const args = fc.args || {};
@@ -425,6 +467,7 @@ Rules:
     this.micSink = sink;
 
     let holdFrames = 0;
+    let speechStreak = 0;
     node.onaudioprocess = (ev) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
       if (this.paused) {
@@ -444,11 +487,16 @@ Rules:
       const aboveGate = !gatedByEcho && preRms >= this.options.noiseGate;
 
       if (aboveGate) {
-        holdFrames = 6; // keep tail open ~500ms so trailing consonants stay crystal clear
-        this.lastUserSpeechAt = performance.now();
-        this.awaitingFirstAudio = true;
-      } else if (holdFrames > 0) {
-        holdFrames--;
+        speechStreak++;
+        // Require 2 consecutive frames (~170ms real voice onset) to kill fan/click/cough phantoms!
+        if (speechStreak >= 2) {
+          holdFrames = 6; // keep tail open ~500ms so trailing consonants stay crystal clear
+          this.lastUserSpeechAt = performance.now();
+          this.awaitingFirstAudio = true;
+        }
+      } else {
+        speechStreak = 0;
+        if (holdFrames > 0) holdFrames--;
       }
 
       const sendSilence = gatedByEcho || holdFrames === 0;
@@ -575,8 +623,8 @@ Rules:
     src.start(startAt);
     this.nextPlayTime = startAt + audioBuf.duration;
 
-    // Generous 420ms speaker echo tail prevents AI voice feedback loops completely!
-    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 420;
+    // Generous 650ms speaker echo tail prevents AI voice feedback & duplicate replies completely!
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 650;
     this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, performance.now() + remainingMs);
 
     this.playSources.push(src);

@@ -370,6 +370,8 @@ async function officeWord(args = {}) {
     content = '',
     blocks,
     theme: themeName = 'corporate',
+    watermark = '',
+    includeToc = false,
     append = false,
     exportPdf = false,
     openAfter = true,
@@ -392,6 +394,8 @@ async function officeWord(args = {}) {
     title: String(title || (finalBlocks.find((b) => b.type === 'cover' || b.type === 'heading1')?.title || finalBlocks.find((b) => b.type === 'heading1')?.text || 'Document')),
     author: String(author || 'ULTRON'),
     dateStr: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    watermark: String(watermark || '').trim().toUpperCase(),
+    includeToc: Boolean(includeToc),
     theme,
     blocks: finalBlocks,
   };
@@ -428,10 +432,45 @@ if ($p.openExisting -and (Test-Path -LiteralPath $p.outPath)) {
   $doc.PageSetup.BottomMargin = 44
   $doc.PageSetup.LeftMargin = 48
   $doc.PageSetup.RightMargin = 48
-  $doc.PageSetup.DifferentFirstPageHeaderFooter = $false
+  $doc.PageSetup.DifferentFirstPageHeaderFooter = [bool]($p.blocks | Where-Object { $_.type -eq 'cover' })
   $doc.Content.Font.Name = 'Segoe UI'
   $doc.Content.Font.Size = 10.5
   $doc.Content.Font.Color = $cText
+
+  # Optional diagonal watermark (DRAFT / CONFIDENTIAL / INTERNAL)
+  if ($p.watermark) {
+    try {
+      $wmSec = $doc.Sections.Item(1)
+      $wm = $wmSec.Headers.Item(1).Shapes.AddTextEffect(0, [string]$p.watermark, 'Segoe UI', 54, $true, $false, 0, 0)
+      $wm.Name = 'UltronWatermark'
+      $wm.Fill.Solid()
+      $wm.Fill.ForeColor.RGB = (HexToRgbInt '#CBD5E1')
+      $wm.Fill.Transparency = 0.65
+      $wm.Line.Visible = 0
+      $wm.Rotation = 315
+      $wm.RelativeHorizontalPosition = 0
+      $wm.RelativeVerticalPosition = 0
+      $wm.Left = -999995
+      $wm.Top = -999995
+      $wm.WrapFormat.AllowOverlap = $true
+      $wm.WrapFormat.Type = 3
+    } catch {}
+  }
+
+  # Optional Table of Contents at top after cover
+  $sel = $word.Selection
+  if ($p.includeToc) {
+    try {
+      $sel.ParagraphFormat.SpaceBefore = 8
+      $sel.ParagraphFormat.SpaceAfter = 4
+      $sel.Font.Name = 'Segoe UI'; $sel.Font.Size = 14; $sel.Font.Bold = 1; $sel.Font.Color = $cPrimary
+      $sel.TypeText('TABLE OF CONTENTS')
+      $sel.TypeParagraph()
+      $doc.TablesOfContents.Add($sel.Range, $true, 1, 3) | Out-Null
+      $sel.EndKey(6) | Out-Null
+      $sel.InsertBreak(7)
+    } catch {}
+  }
 
   # Clean running header & footer with real Word page fields
   $sec = $doc.Sections.Item(1)
@@ -721,6 +760,23 @@ foreach ($b in $p.blocks) {
     'page_break' {
       $sel.InsertBreak(7)
     }
+    'signature' {
+      $sel.ParagraphFormat.SpaceBefore = 18
+      $sel.ParagraphFormat.SpaceAfter = 2
+      $sel.Font.Name = 'Segoe UI'; $sel.Font.Size = 9.5; $sel.Font.Bold = 0; $sel.Font.Color = $cMuted
+      $sel.TypeText($(if ($b.label) { [string]$b.label } else { 'Authorized Signatory' }))
+      $sel.TypeParagraph()
+      $sel.TypeText('______________________________')
+      $sel.TypeParagraph()
+      $sel.Font.Size = 10.5; $sel.Font.Bold = 1; $sel.Font.Color = $cPrimary
+      $sel.TypeText($(if ($b.name) { [string]$b.name } else { [string]$p.author }))
+      if ($b.role) {
+        $sel.TypeParagraph()
+        $sel.Font.Size = 9; $sel.Font.Bold = 0; $sel.Font.Color = $cAccent
+        $sel.TypeText([string]$b.role)
+      }
+      $sel.TypeParagraph()
+    }
     default {
       if ($b.text) {
         WriteRichText $sel ([string]$b.text) 10 $cText $false
@@ -787,11 +843,13 @@ async function officeExcel(args = {}) {
     columnFormats = {},
     totalsRow = false,
     theme: themeName = 'corporate',
+    exportPdf = false,
     openAfter = true,
   } = args;
 
   const theme = getTheme(themeName, 'corporate');
   const outPath = resolveSafeOfficePath(filePath, 'ULTRON_Workbook', '.xlsx', folder);
+  const pdfPath = exportPdf ? outPath.replace(/\.xlsx$/i, '.pdf') : '';
 
   let normalizedSheets = [];
   if (Array.isArray(sheets) && sheets.length) {
@@ -803,6 +861,8 @@ async function officeExcel(args = {}) {
       headers: Array.isArray(s.headers) ? s.headers : [],
       rows: Array.isArray(s.rows) ? s.rows : [],
       totalsRow: Boolean(s.totalsRow),
+      freezeHeader: s.freezeHeader !== false,
+      conditionalFormatting: Array.isArray(s.conditionalFormatting) ? s.conditionalFormatting : [],
       columnFormats: s.columnFormats || {},
       charts: Array.isArray(s.charts) ? s.charts : [],
     }));
@@ -823,7 +883,7 @@ async function officeExcel(args = {}) {
     }];
   }
 
-  const payload = { outPath, openAfter: Boolean(openAfter), theme, sheets: normalizedSheets };
+  const payload = { outPath, pdfPath, openAfter: Boolean(openAfter), theme, sheets: normalizedSheets };
 
   const ps = `
 param([string]$JsonPath)
@@ -1040,11 +1100,38 @@ for ($si = 0; $si -lt $p.sheets.Count; $si++) {
     }
   }
 
-  # AutoFilter & Freeze Panes
+  # AutoFilter, Conditional Formatting & Freeze Panes
   if ($headers.Count -gt 0 -and $dataEndRow -ge $dataStartRow) {
     try {
       $ws.Range($ws.Cells.Item($headerRow, 1), $ws.Cells.Item($dataEndRow, $dataCols)).AutoFilter() | Out-Null
     } catch {}
+    if ($sh.freezeHeader) {
+      try {
+        $ws.Cells.Item($dataStartRow, 1).Select() | Out-Null
+        $excel.ActiveWindow.FreezePanes = $true
+      } catch {}
+    }
+    $cfList = @($sh.conditionalFormatting)
+    foreach ($cf in $cfList) {
+      try {
+        $cCol = if ($cf.col) { [int]$cf.col } else { 2 }
+        $cfRng = $ws.Range($ws.Cells.Item($dataStartRow, $cCol), $ws.Cells.Item($dataEndRow, $cCol))
+        $cType = ([string]$cf.type).ToLower()
+        if ($cType -eq 'data_bar') {
+          $db = $cfRng.FormatConditions.AddDatabar()
+          $db.BarColor.Color = $cAccent
+        } elseif ($cType -eq 'color_scale') {
+          $cfRng.FormatConditions.AddColorScale(3) | Out-Null
+        } elseif ($cType -eq 'variance') {
+          $pos = $cfRng.FormatConditions.Add(1, 5, '0')
+          $pos.Font.Color = (HexToRgbInt '#059669')
+          $pos.Interior.Color = (HexToRgbInt '#ECFDF5')
+          $neg = $cfRng.FormatConditions.Add(1, 6, '0')
+          $neg.Font.Color = (HexToRgbInt '#DC2626')
+          $neg.Interior.Color = (HexToRgbInt '#FEF2F2')
+        }
+      } catch {}
+    }
   }
 
   # AutoFit columns with generous padding to prevent ### truncation
@@ -1110,6 +1197,16 @@ for ($si = 0; $si -lt $p.sheets.Count; $si++) {
 $wb.Worksheets.Item(1).Activate()
 $excel.CalculateFull()
 $wb.SaveAs([string]$p.outPath, 51)
+if ($p.pdfPath) {
+  try {
+    $wsPrint = $wb.Worksheets.Item(1)
+    $wsPrint.PageSetup.Orientation = 2
+    $wsPrint.PageSetup.Zoom = $false
+    $wsPrint.PageSetup.FitToPagesWide = 1
+    $wsPrint.PageSetup.FitToPagesTall = 1
+    $wb.ExportAsFixedFormat(0, [string]$p.pdfPath)
+  } catch {}
+}
 if (-not (Test-Path -LiteralPath $p.outPath)) { throw "File was not saved to $($p.outPath)" }
 $sizeKB = [Math]::Round((Get-Item -LiteralPath $p.outPath).Length / 1024, 1)
 if (-not $p.openAfter) {
@@ -1118,17 +1215,18 @@ if (-not $p.openAfter) {
 } else {
   FocusProcess 'EXCEL'
 }
-Write-Output ("OK|" + $p.outPath + "|" + $sizeKB)
+Write-Output ("OK|" + $p.outPath + "|" + $sizeKB + "|" + $p.pdfPath)
 `;
 
   const r = await runPsFile(ps, payload, 90000);
   if (r.ok && r.stdout.includes('OK|')) {
     const line = r.stdout.split(/\r?\n/).find((l) => l.startsWith('OK|')) || '';
-    const [, savedPath, sizeKB] = line.split('|');
+    const [, savedPath, sizeKB, savedPdf] = line.split('|');
     return {
       ok: true,
       app: 'Excel',
       path: savedPath || outPath,
+      pdfPath: savedPdf || undefined,
       sizeKB: Number(sizeKB) || undefined,
       sheets: normalizedSheets.length,
       theme: theme.name,
@@ -1247,8 +1345,15 @@ function AddText($slide, [double]$x, [double]$y, [double]$w, [double]$h, [string
 
 function SetSlideBg($slide, [int]$bgColor) {
   $slide.FollowMasterBackground = 0
-  $slide.Background.Fill.Solid()
-  $slide.Background.Fill.ForeColor.RGB = $bgColor
+  try {
+    # Subtle 2-color executive gradient background for depth (zero flat cheap look!)
+    $slide.Background.Fill.TwoColorGradient(1, 1)
+    $slide.Background.Fill.ForeColor.RGB = $bgColor
+    $slide.Background.Fill.BackColor.RGB = $(if ($isDark) { $cSurface } else { $cSurfAlt })
+  } catch {
+    $slide.Background.Fill.Solid()
+    $slide.Background.Fill.ForeColor.RGB = $bgColor
+  }
 }
 
 function AddSlideChrome($slide, [int]$idx, [string]$kicker, [string]$title, [string]$subtitle) {
@@ -1575,6 +1680,124 @@ for ($i = 0; $i -lt $total; $i++) {
       AddText $slide 330 400 300 24 ([string]$(if ($s.cta) { $s.cta } else { $p.author })) 12 $(if ($isDark) { $cBg } else { $cWhite }) $true 2 | Out-Null
     }
 
+    'agenda' {
+      AddSlideChrome $slide ($i + 1) ([string]$(if ($s.kicker) { $s.kicker } else { 'AGENDA' })) ([string]$s.title) ([string]$s.subtitle)
+      $items = GetBodyItems $s
+      $cnt = [Math]::Max(1, [Math]::Min(6, $items.Count))
+      $rowH = [Math]::Min(54, [Math]::Floor(320 / $cnt) - 6)
+      $ay = 148
+      for ($ai = 0; $ai -lt $cnt; $ai++) {
+        $col = if ($ai % 2 -eq 0) { $cAccent } else { $cAccent2 }
+        $numBox = AddCard $slide 46 $ay 58 $rowH $col $col
+        $numBox.Adjustments.Item(1) = 0.2
+        AddText $slide 46 ($ay + ($rowH / 2) - 11) 58 22 (($ai + 1).ToString('00')) 15 $(if ($isDark) { $cBg } else { $cWhite }) $true 2 | Out-Null
+        AddCard $slide 116 $ay 798 $rowH $cSurface $cBorder | Out-Null
+        AddText $slide 138 ($ay + ($rowH / 2) - 10) 756 24 ([string]$items[$ai]) 13.5 $cText $true 1 | Out-Null
+        $ay += $rowH + 8
+      }
+    }
+
+    'swot' {
+      AddSlideChrome $slide ($i + 1) ([string]$(if ($s.kicker) { $s.kicker } else { 'STRATEGIC MATRIX' })) ([string]$s.title) ([string]$s.subtitle)
+      $sw = $s.swot
+      $quads = @(
+        @{ x = 46;  y = 144; label = 'STRENGTHS';     col = (HexToRgbInt '#10B981'); items = @($sw.strengths) },
+        @{ x = 492; y = 144; label = 'WEAKNESSES';    col = (HexToRgbInt '#F59E0B'); items = @($sw.weaknesses) },
+        @{ x = 46;  y = 318; label = 'OPPORTUNITIES'; col = $cAccent;                items = @($sw.opportunities) },
+        @{ x = 492; y = 318; label = 'THREATS';       col = (HexToRgbInt '#EF4444'); items = @($sw.threats) }
+      )
+      foreach ($q in $quads) {
+        AddCard $slide $q.x $q.y 422 158 $cSurface $cBorder | Out-Null
+        AddRect $slide $q.x $q.y 422 5 $q.col | Out-Null
+        AddText $slide ($q.x + 18) ($q.y + 14) 380 20 $q.label 10.5 $q.col $true 1 | Out-Null
+        $iy = $q.y + 40
+        foreach ($it in $q.items) {
+          if ($iy -gt ($q.y + 136)) { break }
+          AddText $slide ($q.x + 18) $iy 384 26 ('▪  ' + [string]$it) 10.5 $cText $false 1 | Out-Null
+          $iy += 28
+        }
+      }
+    }
+
+    'funnel' {
+      AddSlideChrome $slide ($i + 1) ([string]$(if ($s.kicker) { $s.kicker } else { 'PROCESS FUNNEL' })) ([string]$s.title) ([string]$s.subtitle)
+      $stages = @($s.funnel)
+      $cnt = [Math]::Max(1, [Math]::Min(5, $stages.Count))
+      $fh = [Math]::Min(58, [Math]::Floor(316 / $cnt) - 6)
+      $fy = 152
+      for ($fi = 0; $fi -lt $cnt; $fi++) {
+        $st = $stages[$fi]
+        $fw = 820 - ($fi * 105)
+        if ($fw -lt 320) { $fw = 320 }
+        $fx = (960 - $fw) / 2
+        $fCol = if ($fi % 2 -eq 0) { $cAccent } else { $cAccent2 }
+        $bar = AddCard $slide $fx $fy $fw $fh $cSurface $fCol
+        $bar.Adjustments.Item(1) = 0.25
+        AddRect $slide $fx $fy 10 $fh $fCol | Out-Null
+        $lbl = if ($st.value) { ([string]$st.label) + '  —  ' + ([string]$st.value) } else { [string]$st.label }
+        AddText $slide ($fx + 22) ($fy + ($fh / 2) - 11) ($fw - 40) 24 $lbl 13 $cText $true 2 | Out-Null
+        $fy += $fh + 9
+      }
+    }
+
+    'quote' {
+      SetSlideBg $slide $cBg
+      AddRect $slide 0 0 10 540 $cAccent | Out-Null
+      AddRect $slide 700 -80 380 380 $cAccent 0.90 9 | Out-Null
+      AddText $slide 90 96 140 120 '"' 120 $cAccent $true 1 | Out-Null
+      AddText $slide 110 185 740 180 ([string]$(if ($s.quote) { $s.quote } else { $s.title })) 28 $cText $true 1 | Out-Null
+      AddRect $slide 110 386 100 4 $cAccent | Out-Null
+      if ($s.author -or $s.subtitle) {
+        AddText $slide 110 406 600 32 ($(if ($s.author) { '— ' + [string]$s.author } else { [string]$s.subtitle })) 14 $cMuted $false 1 | Out-Null
+      }
+    }
+
+    'big_number' {
+      SetSlideBg $slide $cBg
+      AddRect $slide 0 0 960 5 $cAccent | Out-Null
+      AddRect $slide 260 60 440 440 $cAccent 0.93 9 | Out-Null
+      if ($s.kicker) {
+        AddText $slide 120 88 720 24 ([string]$s.kicker).ToUpper() 11 $cAccent $true 2 | Out-Null
+      }
+      AddText $slide 80 128 800 150 ([string]$(if ($s.value) { $s.value } else { '10x' })) 108 $cAccent $true 2 | Out-Null
+      AddText $slide 120 296 720 56 ([string]$s.title) 26 $cText $true 2 | Out-Null
+      if ($s.subtitle -or $s.body) {
+        AddText $slide 180 364 600 72 ($(if ($s.subtitle) { [string]$s.subtitle } else { [string]$s.body })) 14.5 $cMuted $false 2 | Out-Null
+      }
+    }
+
+    'comparison_matrix' {
+      AddSlideChrome $slide ($i + 1) ([string]$(if ($s.kicker) { $s.kicker } else { 'COMPARISON' })) ([string]$s.title) ([string]$s.subtitle)
+      $hdrs = @($s.table.headers)
+      $rows = @($s.table.rows)
+      $cc = $hdrs.Count; $rc = $rows.Count + 1
+      if ($cc -gt 0 -and $rc -gt 1) {
+        $tShape = $slide.Shapes.AddTable($rc, $cc, 46, 150, 868, [Math]::Min(326, $rc * 48))
+        $tbl = $tShape.Table
+        for ($ci = 0; $ci -lt $cc; $ci++) {
+          $cell = $tbl.Cell(1, $ci + 1)
+          $cell.Shape.Fill.Solid()
+          $cell.Shape.Fill.ForeColor.RGB = if ($ci -eq ($cc - 1)) { $cAccent } else { $cPrimary }
+          $tr = $cell.Shape.TextFrame.TextRange
+          $tr.Text = [string]$hdrs[$ci]
+          $tr.Font.Name = 'Segoe UI'; $tr.Font.Size = 11.5; $tr.Font.Bold = -1
+          $tr.Font.Color.RGB = if ($ci -eq ($cc - 1) -and $isDark) { $cBg } else { $cWhite }
+        }
+        for ($ri = 0; $ri -lt $rows.Count; $ri++) {
+          $rowArr = @($rows[$ri])
+          $bg = if ($ri % 2 -eq 1) { $cSurfAlt } else { $cSurface }
+          for ($ci = 0; $ci -lt $cc; $ci++) {
+            $cell = $tbl.Cell($ri + 2, $ci + 1)
+            $cell.Shape.Fill.Solid(); $cell.Shape.Fill.ForeColor.RGB = $bg
+            $tr = $cell.Shape.TextFrame.TextRange
+            $tr.Text = if ($ci -lt $rowArr.Count) { [string]$rowArr[$ci] } else { '' }
+            $tr.Font.Name = 'Segoe UI'; $tr.Font.Size = 11; $tr.Font.Bold = if ($ci -eq 0) { -1 } else { 0 }
+            $tr.Font.Color.RGB = if ($ci -eq ($cc - 1)) { $cAccent } else { $cText }
+          }
+        }
+      }
+    }
+
     default {
       # Upgraded modern bullets layout (rounded visual row cards + optional takeaway sidebar!)
       AddSlideChrome $slide ($i + 1) ([string]$s.kicker) ([string]$s.title) ([string]$s.subtitle)
@@ -1649,10 +1872,105 @@ Write-Output ("OK|" + $p.outPath + "|" + $sizeKB + "|" + $p.pdfPath)
   };
 }
 
+// =========================================================================
+// 4. MICROSOFT OUTLOOK DESKTOP COM (Mail & Calendar — zero API key needed!)
+// =========================================================================
+async function officeOutlook(args = {}) {
+  const {
+    action = 'list_inbox',
+    to = '',
+    subject = '',
+    body = '',
+    start = '',
+    durationMin = 30,
+    location = '',
+    limit = 8,
+  } = args;
+  const payload = { action: String(action || 'list_inbox').toLowerCase(), to, subject, body, start, durationMin: Number(durationMin) || 30, location, limit: Math.min(20, Number(limit) || 8) };
+  const ps = `
+param([string]$JsonPath)
+$ErrorActionPreference = 'Stop'
+${SHARED_PS_HELPERS}
+$p = LoadPayload $JsonPath
+$ol = New-Object -ComObject Outlook.Application
+$ns = $ol.GetNamespace('MAPI')
+switch ($p.action) {
+  'list_inbox' {
+    $inbox = $ns.GetDefaultFolder(6)
+    $items = $inbox.Items
+    $items.Sort('[ReceivedTime]', $true)
+    $out = @()
+    $cnt = 0
+    foreach ($it in $items) {
+      if ($cnt -ge $p.limit) { break }
+      try {
+        $out += @{ subject = [string]$it.Subject; from = [string]$it.SenderName; received = [string]$it.ReceivedTime; unread = [bool]$it.UnRead }
+        $cnt++
+      } catch {}
+    }
+    Write-Output ('OK|' + ($out | ConvertTo-Json -Compress))
+  }
+  'draft_email' {
+    $mail = $ol.CreateItem(0)
+    $mail.To = [string]$p.to
+    $mail.Subject = [string]$p.subject
+    $mail.Body = [string]$p.body
+    $mail.Display($false)
+    FocusProcess 'OUTLOOK'
+    Write-Output 'OK|{"drafted":true}'
+  }
+  'send_email' {
+    $mail = $ol.CreateItem(0)
+    $mail.To = [string]$p.to
+    $mail.Subject = [string]$p.subject
+    $mail.Body = [string]$p.body
+    $mail.Send()
+    Write-Output 'OK|{"sent":true}'
+  }
+  'create_event' {
+    $appt = $ol.CreateItem(1)
+    $appt.Subject = [string]$p.subject
+    $appt.Body = [string]$p.body
+    $appt.Location = [string]$p.location
+    if ($p.start) { $appt.Start = [datetime]$p.start } else { $appt.Start = (Get-Date).AddHours(1) }
+    $appt.Duration = [int]$p.durationMin
+    $appt.Save()
+    Write-Output ('OK|' + (@{ created = $true; subject = [string]$appt.Subject; start = [string]$appt.Start } | ConvertTo-Json -Compress))
+  }
+  'list_events' {
+    $cal = $ns.GetDefaultFolder(9)
+    $items = $cal.Items
+    $items.IncludeRecurrences = $true
+    $items.Sort('[Start]')
+    $now = Get-Date
+    $out = @()
+    foreach ($it in $items) {
+      if ($out.Count -ge $p.limit) { break }
+      try {
+        if ($it.Start -ge $now) {
+          $out += @{ subject = [string]$it.Subject; start = [string]$it.Start; location = [string]$it.Location }
+        }
+      } catch {}
+    }
+    Write-Output ('OK|' + ($out | ConvertTo-Json -Compress))
+  }
+  default { throw "Unknown Outlook action: $($p.action)" }
+}
+`;
+  const r = await runPsFile(ps, payload, 35000);
+  if (r.ok && r.stdout.includes('OK|')) {
+    const rawJson = r.stdout.split('OK|').slice(1).join('OK|').trim();
+    try { return { ok: true, app: 'Outlook', action: payload.action, data: JSON.parse(rawJson) }; }
+    catch { return { ok: true, app: 'Outlook', action: payload.action, raw: rawJson }; }
+  }
+  return { ok: false, app: 'Outlook', error: r.stderr || r.stdout || 'Outlook COM unavailable (is desktop Outlook signed in?)' };
+}
+
 module.exports = {
   OFFICE_THEMES,
   resolveSafeOfficePath,
   officeWord,
   officeExcel,
   officePowerPoint,
+  officeOutlook,
 };

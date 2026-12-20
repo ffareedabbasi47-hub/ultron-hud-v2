@@ -12,6 +12,17 @@ contextBridge.exposeInMainWorld('ultronNative', {
     ipcRenderer.on('ultron:topbar-action', handler);
     return () => ipcRenderer.removeListener('ultron:topbar-action', handler);
   },
+  updatePet: (payload) => ipcRenderer.invoke('ultron:pet-update', payload),
+  onPetAction: (callback) => {
+    const handler = (_event, action) => callback(action);
+    ipcRenderer.on('ultron:pet-action', handler);
+    return () => ipcRenderer.removeListener('ultron:pet-action', handler);
+  },
+  connectorsList: () => ipcRenderer.invoke('ultron:connectors-list'),
+  connectorSave: (id, fields) => ipcRenderer.invoke('ultron:connectors-save', { id, fields }),
+  connectorToggle: (id, enabled) => ipcRenderer.invoke('ultron:connectors-toggle', { id, enabled }),
+  connectorDisconnect: (id) => ipcRenderer.invoke('ultron:connectors-disconnect', id),
+  connectorTest: (id) => ipcRenderer.invoke('ultron:connectors-test', id),
   saveApiKey: (key) => ipcRenderer.invoke('ultron:vault-save-key', key),
   loadApiKey: () => ipcRenderer.invoke('ultron:vault-load-key'),
   captureScreen: (opts) => ipcRenderer.invoke('ultron:capture-screen', opts),

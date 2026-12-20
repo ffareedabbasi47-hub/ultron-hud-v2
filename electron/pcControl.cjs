@@ -438,6 +438,290 @@ function writeFileText(filePath, content) {
   }
 }
 
+// =========================================================================
+// REAL WINDOWS UI AUTOMATION (Know EVERY button, toggle, tab, input on screen!)
+// =========================================================================
+function runPsTemp(script, timeoutMs = 15000) {
+  const tmpPs1 = path.join(os.tmpdir(), `ultron_ui_${Date.now()}_${Math.floor(Math.random() * 9999)}.ps1`);
+  try { fs.writeFileSync(tmpPs1, '\uFEFF' + script, 'utf8'); }
+  catch (err) { return Promise.resolve({ ok: false, stdout: '', stderr: err.message }); }
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmpPs1],
+      { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        try { fs.unlinkSync(tmpPs1); } catch {}
+        resolve({ ok: !err, stdout: String(stdout || '').trim(), stderr: String(stderr || (err ? err.message : '')).trim() });
+      }
+    );
+  });
+}
+
+async function uiElements({ windowName = '', query = '', maxItems = 45 } = {}) {
+  const safeWin = String(windowName || '').replace(/'/g, "''");
+  const safeQuery = String(query || '').toLowerCase().replace(/'/g, "''");
+  const limit = Math.max(5, Math.min(80, Number(maxItems) || 45));
+  const ps = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class UFG {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+}
+"@ -ErrorAction SilentlyContinue
+[UFG]::SetProcessDPIAware() | Out-Null
+$sw = [UFG]::GetSystemMetrics(0); $sh = [UFG]::GetSystemMetrics(1)
+if ($sw -le 0) { $sw = 1920 }; if ($sh -le 0) { $sh = 1080 }
+
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$targetWin = $null
+if ('${safeWin}') {
+  $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+  foreach ($w in $wins) {
+    if ($w.Current.Name -like '*${safeWin}*') { $targetWin = $w; break }
+  }
+}
+if (-not $targetWin) {
+  $fg = [UFG]::GetForegroundWindow()
+  if ($fg -ne [IntPtr]::Zero) {
+    $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
+  }
+}
+if (-not $targetWin) { Write-Output '[]'; exit 0 }
+
+$wantTypes = @('Button','CheckBox','RadioButton','TabItem','MenuItem','Hyperlink','Edit','ComboBox','ListItem','ToggleButton','SplitButton')
+$all = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$out = New-Object System.Collections.Generic.List[object]
+$q = '${safeQuery}'
+foreach ($el in $all) {
+  if ($out.Count -ge ${limit}) { break }
+  try {
+    $name = [string]$el.Current.Name
+    if (-not $name -or $name.Trim() -eq '') { continue }
+    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($wantTypes -notcontains $ct) { continue }
+    if ($el.Current.IsOffscreen) { continue }
+    if ($q -and -not $name.ToLower().Contains($q)) { continue }
+    $rect = $el.Current.BoundingRectangle
+    if ($rect.Width -lt 4 -or $rect.Height -lt 4) { continue }
+    $cx = [int][Math]::Round($rect.Left + $rect.Width / 2)
+    $cy = [int][Math]::Round($rect.Top + $rect.Height / 2)
+    $nx = [int][Math]::Round(($cx / $sw) * 1000)
+    $ny = [int][Math]::Round(($cy / $sh) * 1000)
+    $out.Add([pscustomobject]@{ name = $name.Trim(); type = $ct; x = $cx; y = $cy; nx = $nx; ny = $ny })
+  } catch {}
+}
+@{ window = [string]$targetWin.Current.Name; screenW = $sw; screenH = $sh; count = $out.Count; elements = $out } | ConvertTo-Json -Depth 4 -Compress
+`;
+  const r = await runPsTemp(ps, 12000);
+  if (!r.ok || !r.stdout) return { ok: false, error: r.stderr || 'UI inspection failed' };
+  try { return { ok: true, ...JSON.parse(r.stdout) }; }
+  catch { return { ok: false, error: 'Failed to parse UI elements', raw: r.stdout.slice(0, 500) }; }
+}
+
+async function clickElement({ name = '', windowName = '', controlType = '' } = {}) {
+  const safeName = String(name || '').trim().toLowerCase().replace(/'/g, "''");
+  const safeWin = String(windowName || '').replace(/'/g, "''");
+  const safeType = String(controlType || '').toLowerCase().replace(/'/g, "''");
+  if (!safeName) return { ok: false, error: 'Element name is required' };
+  const ps = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class UIClick {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
+}
+"@ -ErrorAction SilentlyContinue
+[UIClick]::SetProcessDPIAware() | Out-Null
+
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$targetWin = $null
+if ('${safeWin}') {
+  $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+  foreach ($w in $wins) {
+    if ($w.Current.Name -like '*${safeWin}*') { $targetWin = $w; break }
+  }
+}
+if (-not $targetWin) {
+  $fg = [UIClick]::GetForegroundWindow()
+  if ($fg -ne [IntPtr]::Zero) { $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($fg) }
+}
+if (-not $targetWin) { throw 'No active window found' }
+
+$all = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$best = $null
+$q = '${safeName}'
+$wantCt = '${safeType}'
+foreach ($el in $all) {
+  try {
+    $n = ([string]$el.Current.Name).Trim()
+    if (-not $n) { continue }
+    $ct = ($el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '').ToLower()
+    if ($wantCt -and $ct -ne $wantCt) { continue }
+    if ($el.Current.IsOffscreen) { continue }
+    $nl = $n.ToLower()
+    if ($nl -eq $q) { $best = $el; break }
+    if (-not $best -and $nl.Contains($q)) { $best = $el }
+  } catch {}
+}
+if (-not $best) { throw "UI element not found: ${safeName} in $($targetWin.Current.Name)" }
+
+$elName = [string]$best.Current.Name
+$method = 'click'
+try {
+  $inv = $null
+  if ($best.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) {
+    $inv.Invoke(); $method = 'invoke'
+  } elseif ($best.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$inv)) {
+    $inv.Toggle(); $method = 'toggle'
+  } elseif ($best.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$inv)) {
+    $inv.Select(); $method = 'select'
+  } else {
+    throw 'fallback'
+  }
+} catch {
+  $rect = $best.Current.BoundingRectangle
+  $cx = [int][Math]::Round($rect.Left + $rect.Width / 2)
+  $cy = [int][Math]::Round($rect.Top + $rect.Height / 2)
+  [UIClick]::SetCursorPos($cx, $cy) | Out-Null
+  Start-Sleep -Milliseconds 25
+  [UIClick]::mouse_event(0x0002,0,0,0,0); [UIClick]::mouse_event(0x0004,0,0,0,0)
+  $method = "mouse($cx,$cy)"
+}
+@{ clicked = $elName; window = [string]$targetWin.Current.Name; method = $method } | ConvertTo-Json -Compress
+`;
+  const r = await runPsTemp(ps, 12000);
+  if (!r.ok || !r.stdout) return { ok: false, error: r.stderr || `Element not found: ${name}` };
+  try { return { ok: true, ...JSON.parse(r.stdout) }; }
+  catch { return { ok: true, result: r.stdout }; }
+}
+
+// =========================================================================
+// REAL WINDOWS SYSTEM SETTINGS CONTROL (Direct APIs + Registry + ms-settings:)
+// =========================================================================
+async function windowsSetting({ action = '', value = '' } = {}) {
+  const act = String(action || '').toLowerCase().trim();
+  const val = String(value ?? '').trim();
+
+  const deepLinks = {
+    wifi_open: 'ms-settings:network-wifi',
+    network_open: 'ms-settings:network-status',
+    bluetooth_open: 'ms-settings:bluetooth',
+    airplane_open: 'ms-settings:network-airplanemode',
+    display_open: 'ms-settings:display',
+    sound_open: 'ms-settings:sound',
+    battery_open: 'ms-settings:batterysaver',
+    power_open: 'ms-settings:powersleep',
+    apps_open: 'ms-settings:appsfeatures',
+    storage_open: 'ms-settings:storagesense',
+    updates_open: 'ms-settings:windowsupdate',
+    windows_update: 'ms-settings:windowsupdate',
+    privacy_open: 'ms-settings:privacy',
+    mic_privacy: 'ms-settings:privacy-microphone',
+    camera_privacy: 'ms-settings:privacy-webcam',
+    notifications_open: 'ms-settings:notifications',
+    personalization_open: 'ms-settings:personalization',
+    background_open: 'ms-settings:personalization-background',
+    colors_open: 'ms-settings:colors',
+    lockscreen_open: 'ms-settings:lockscreen',
+    date_time_open: 'ms-settings:dateandtime',
+    language_open: 'ms-settings:regionlanguage',
+    mouse_open: 'ms-settings:mousetouchpad',
+    startup_open: 'ms-settings:startupapps',
+    defender_open: 'windowsdefender:',
+    settings_open: 'ms-settings:',
+  };
+
+  if (deepLinks[act]) {
+    await shell.openExternal(deepLinks[act]);
+    return { ok: true, action: act, opened: deepLinks[act] };
+  }
+
+  if (act === 'dark_mode' || act === 'light_mode' || act === 'theme_toggle') {
+    const mode = act === 'dark_mode' ? '0' : act === 'light_mode' ? '1' : val.toLowerCase() === 'off' || val.toLowerCase() === 'light' ? '1' : val.toLowerCase() === 'on' || val.toLowerCase() === 'dark' ? '0' : 'toggle';
+    const ps = `
+$path = 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'
+$cur = (Get-ItemProperty -Path $path -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
+$next = if ('${mode}' -eq 'toggle') { if ($cur -eq 1) { 0 } else { 1 } } else { [int]'${mode}' }
+Set-ItemProperty -Path $path -Name AppsUseLightTheme -Value $next -Type DWord
+Set-ItemProperty -Path $path -Name SystemUsesLightTheme -Value $next -Type DWord
+Write-Output $(if ($next -eq 0) { 'DARK' } else { 'LIGHT' })
+`;
+    const r = await runPsTemp(ps, 8000);
+    return r.ok ? { ok: true, action: act, theme: r.stdout.trim() } : { ok: false, error: r.stderr };
+  }
+
+  if (act === 'brightness_set') {
+    const lvl = Math.max(0, Math.min(100, Math.round(Number(val) || 70)));
+    const r = await runPsTemp(`(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, ${lvl}); Write-Output "${lvl}"`, 8000);
+    return r.ok ? { ok: true, action: act, brightness: lvl } : { ok: false, error: r.stderr || 'Brightness control not supported on external monitor' };
+  }
+
+  if (act === 'volume_up' || act === 'volume_down' || act === 'mute_toggle') {
+    const steps = Math.max(1, Math.min(25, Number(val) || 5));
+    const vk = act === 'mute_toggle' ? 173 : act === 'volume_up' ? 175 : 174;
+    const repeat = act === 'mute_toggle' ? 1 : steps;
+    const r = await runFast(`$wsh = New-Object -ComObject WScript.Shell; 1..${repeat} | ForEach-Object { $wsh.SendKeys([char]${vk}) }`, 6000);
+    return { ok: r.ok, action: act, steps: repeat, error: r.error };
+  }
+
+  if (act === 'volume_set') {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(val) || 50)));
+    const stepsUp = Math.round(pct / 2);
+    const r = await runPsTemp(`$wsh = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object { $wsh.SendKeys([char]174) }; 1..${stepsUp} | ForEach-Object { $wsh.SendKeys([char]175) }; Write-Output "${pct}"`, 10000);
+    return r.ok ? { ok: true, action: act, volumePercent: pct } : { ok: false, error: r.stderr };
+  }
+
+  if (act === 'show_desktop' || act === 'minimize_all') {
+    const r = await runFast(`(New-Object -ComObject Shell.Application).MinimizeAll()`);
+    return { ok: r.ok, action: act };
+  }
+
+  if (act === 'lock') {
+    const r = await runFast(`rundll32.exe user32.dll,LockWorkStation`);
+    return { ok: r.ok, action: 'lock' };
+  }
+
+  if (act === 'wallpaper_set') {
+    const safePath = String(val || '').replace(/'/g, "''");
+    if (!safePath || !fs.existsSync(val)) return { ok: false, error: `Image not found: ${val}` };
+    const r = await runPsTemp(`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class WP { [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }'; [WP]::SystemParametersInfo(20, 0, '${safePath}', 3) | Out-Null; Write-Output 'OK'`, 8000);
+    return r.ok ? { ok: true, action: act, wallpaper: val } : { ok: false, error: r.stderr };
+  }
+
+  if (act === 'clipboard_get') {
+    const r = await runPsTemp(`Get-Clipboard -Raw`, 6000);
+    return r.ok ? { ok: true, text: r.stdout.slice(0, 6000) } : { ok: false, error: r.stderr };
+  }
+
+  if (act === 'clipboard_set') {
+    const safe = String(val || '').replace(/'/g, "''");
+    const r = await runPsTemp(`Set-Clipboard -Value '${safe}'; Write-Output 'OK'`, 6000);
+    return r.ok ? { ok: true, length: val.length } : { ok: false, error: r.stderr };
+  }
+
+  if (act === 'app_close') {
+    const safe = String(val || '').replace(/\.exe$/i, '').replace(/'/g, "''");
+    if (!safe) return { ok: false, error: 'App name required' };
+    const r = await runPsTemp(`$p = Get-Process -Name '*${safe}*' -ErrorAction SilentlyContinue; if (-not $p) { throw 'Process not found' }; $p | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Write-Output 'OK'`, 6000);
+    return r.ok ? { ok: true, closed: val } : { ok: false, error: r.stderr };
+  }
+
+  return { ok: false, error: `Unknown windows_setting action: ${action}` };
+}
+
 module.exports = {
   moveMouse,
   clickAt,
@@ -451,6 +735,9 @@ module.exports = {
   writeFileText,
   manageFile,
   focusWindow,
+  uiElements,
+  clickElement,
+  windowsSetting,
   getSystemInfo,
   getOpenWindows,
   officeWord,

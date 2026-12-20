@@ -175,18 +175,20 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'office_word',
-    description: 'Create an EXECUTIVE, designer-formatted Microsoft Word (.docx) document LIVE on screen with verified Desktop/Documents save and optional PDF export. Always prefer structured `blocks` (cover, heading1, heading2, heading3, paragraph, bullets, numbered, callout, kpi_row, table, divider, page_break) instead of plain text!',
+    description: 'Create an EXECUTIVE, agency-grade Microsoft Word (.docx) document LIVE on screen with verified Desktop/Documents save and optional PDF export. Always prefer structured `blocks` (cover, heading1/2/3, paragraph, bullets, numbered, callout, kpi_row, table, signature, divider, page_break) instead of plain text!',
     parameters: {
       type: 'OBJECT',
       properties: {
-        filePath: { type: 'STRING', description: 'Filename (e.g. Project_Report.docx -> auto-saved to Desktop) or full path' },
+        filePath: { type: 'STRING', description: 'Filename (e.g. Proposal.docx -> auto-saved to Desktop) or full path' },
         folder: { type: 'STRING', description: 'Desktop (default), Documents, or Downloads' },
         title: { type: 'STRING', description: 'Document title' },
         subtitle: { type: 'STRING', description: 'Optional subtitle for cover banner' },
         theme: { type: 'STRING', description: 'corporate | executive | midnight | emerald | crimson | ultron | ocean' },
+        watermark: { type: 'STRING', description: 'Optional diagonal watermark e.g. DRAFT or CONFIDENTIAL' },
+        includeToc: { type: 'BOOLEAN', description: 'Insert automatic Table of Contents after cover page' },
         blocks: {
           type: 'ARRAY',
-          description: 'Structured designer blocks array. Types: cover {kicker,title,subtitle}, heading1/2/3 {text}, paragraph {text}, bullets/numbered {items:string[]}, callout {title,text}, kpi_row {items:[{label,value,sub}]}, table {headers:string[],rows:string[][]}, divider, page_break.',
+          description: 'Structured blocks: cover {kicker,title,subtitle}, heading1/2/3 {text}, paragraph {text}, bullets/numbered {items:string[]}, callout {title,text}, kpi_row {items:[{label,value,sub}]}, table {headers:string[],rows:string[][]}, signature {label,name,role}, divider, page_break.',
           items: { type: 'OBJECT' },
         },
         content: { type: 'STRING', description: 'Fallback Markdown content (# headings, - bullets, > callouts, | tables |, **bold**)' },
@@ -198,16 +200,17 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'office_excel',
-    description: 'Create an EXECUTIVE Microsoft Excel (.xlsx) dashboard workbook LIVE on screen with title banner, KPI formula cards, styled zebra table, auto-filter, real formulas (=SUM, =AVERAGE, =IF, margins), number formatting, optional totals row, multiple sheets, and native embedded charts (column, bar, line, pie, doughnut, area).',
+    description: 'Create an EXECUTIVE Microsoft Excel (.xlsx) dashboard workbook LIVE on screen with title banner, KPI formula cards, styled zebra table, auto-filter, freeze panes, conditional formatting (data_bar/color_scale/variance), real formulas (=SUM, =AVERAGE, =SUMIFS, =IFERROR), number formatting, totals row, multiple sheets, native charts, and optional landscape fit-to-1-page PDF.',
     parameters: {
       type: 'OBJECT',
       properties: {
         filePath: { type: 'STRING', description: 'Filename (e.g. Sales_Dashboard.xlsx -> auto-saved to Desktop) or full path' },
         folder: { type: 'STRING', description: 'Desktop (default), Documents, or Downloads' },
         theme: { type: 'STRING', description: 'corporate | executive | midnight | emerald | crimson | ultron | ocean' },
+        exportPdf: { type: 'BOOLEAN', description: 'Also export landscape fit-to-1-page PDF' },
         sheets: {
           type: 'ARRAY',
-          description: 'Array of sheets: [{name, title, subtitle, kpis:[{label,value,formula,format}], headers:string[], rows:any[][], totalsRow:boolean, columnFormats:{"2":"currency_inr","3":"percent"}, charts:[{type:"column"|"bar"|"line"|"pie",title,labelCol:1,valueCols:[2]}]}]',
+          description: 'Sheets: [{name, title, subtitle, kpis:[{label,value,formula,format}], headers:string[], rows:any[][], totalsRow:boolean, freezeHeader:boolean, conditionalFormatting:[{col:2,type:"data_bar"|"color_scale"|"variance"}], columnFormats:{"2":"currency_inr","3":"percent"}, charts:[{type:"column"|"bar"|"line"|"pie",title,labelCol:1,valueCols:[2]}]}]',
           items: { type: 'OBJECT' },
         },
         sheetName: { type: 'STRING', description: 'Single-sheet name if sheets omitted' },
@@ -225,23 +228,91 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'office_powerpoint',
-    description: 'Design a STUNNING 16:9 widescreen executive Microsoft PowerPoint (.pptx) presentation LIVE on screen with theme palettes, geometric art, rounded cards, accent bars, slide numbers, fade transitions, speaker notes, native charts/tables, and verified save. NEVER make plain text-only slides — mix varied layouts: title, section, bullets, two_column, cards, stats, table, timeline, chart, closing!',
+    description: 'Design a STUNNING 16:9 widescreen executive Microsoft PowerPoint (.pptx) presentation LIVE on screen with 2-color smooth gradient backgrounds, geometric art, rounded cards, fade transitions, speaker notes, native vector charts, and verified save. NEVER make plain text slides — mix 16 layouts: title, agenda, section, stats, big_number, cards, two_column, swot, timeline, funnel, table, comparison_matrix, chart, quote, bullets, closing!',
     parameters: {
       type: 'OBJECT',
       properties: {
         filePath: { type: 'STRING', description: 'Filename (e.g. Startup_Pitch.pptx -> auto-saved to Desktop) or full path' },
         folder: { type: 'STRING', description: 'Desktop (default), Documents, or Downloads' },
         deckTitle: { type: 'STRING', description: 'Short deck title shown in slide footers' },
-        theme: { type: 'STRING', description: 'midnight (default dark tech) | ultron | corporate (clean light) | emerald | executive | crimson | ocean' },
+        theme: { type: 'STRING', description: 'midnight (default dark tech) | ultron | corporate | emerald | executive | crimson | ocean' },
         slides: {
           type: 'ARRAY',
-          description: 'Rich slide objects. Common fields: layout, kicker, title, subtitle, takeaway, notes. Layout-specific: cards:[{tag,title,body}], stats:[{label,value,sub}], two_column:{leftTitle,left:string[],rightTitle,right:string[]}, timeline:[{phase,title,body}], table:{headers:string[],rows:string[][]}, chart:{type:"column"|"bar"|"line"|"pie",seriesName,labels:string[],values:number[]}, bullets:string[], closing:{cta}.',
+          description: 'Slide objects. Common: layout, kicker, title, subtitle, takeaway, notes. Layout data: cards:[{tag,title,body}], stats:[{label,value,sub}], big_number:{value,title,subtitle}, swot:{strengths,weaknesses,opportunities,threats}, funnel:[{label,value}], timeline:[{phase,title,body}], quote:{quote,author}, two_column:{leftTitle,left,rightTitle,right}, table/comparison_matrix:{headers,rows}, chart:{type,seriesName,labels,values}, agenda/bullets:string[], closing:{cta}.',
           items: { type: 'OBJECT' },
         },
         exportPdf: { type: 'BOOLEAN', description: 'Also export a crisp PDF next to the .pptx' },
         openAfter: { type: 'BOOLEAN', description: 'Keep PowerPoint open & visible (default true)' },
       },
       required: ['slides'],
+    },
+  },
+  {
+    name: 'ui_elements',
+    description: 'Inspect the REAL active Windows app via Windows UI Automation to discover exact names, control types, and pixel-perfect click coordinates of every visible button, tab, toggle, menu item, link, and input box. ALWAYS prefer calling this before clicking buttons in Settings, Office, Chrome, or dialogs!',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        windowName: { type: 'STRING', description: 'Optional partial window title (defaults to active foreground window)' },
+        query: { type: 'STRING', description: 'Optional filter text (e.g. "bluetooth", "save", "dark")' },
+        maxItems: { type: 'NUMBER', description: 'Max elements to return (default 45)' },
+      },
+    },
+  },
+  {
+    name: 'click_element',
+    description: 'Click or toggle a REAL Windows UI button, checkbox, tab, menu item, or link by its exact accessible Name using Windows UI Automation (100% DPI-accurate — zero coordinate guessing!).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        name: { type: 'STRING', description: 'Button/toggle/tab name (e.g. "Dark", "Bluetooth", "Save", "Send")' },
+        windowName: { type: 'STRING', description: 'Optional window title to target' },
+        controlType: { type: 'STRING', description: 'Optional control type: Button | CheckBox | TabItem | MenuItem | Hyperlink' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'windows_setting',
+    description: 'Directly change REAL Windows system settings or open exact Settings pages! Supports: dark_mode, light_mode, theme_toggle, brightness_set (0..100), volume_set (0..100), volume_up, volume_down, mute_toggle, wallpaper_set (image path), show_desktop, lock, clipboard_get, clipboard_set, app_close (process name), wifi_open, bluetooth_open, airplane_open, display_open, sound_open, battery_open, power_open, apps_open, storage_open, updates_open, privacy_open, mic_privacy, camera_privacy, notifications_open, personalization_open, background_open, colors_open, date_time_open, language_open, mouse_open, startup_open, defender_open, settings_open.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'Setting action name' },
+        value: { type: 'STRING', description: 'Optional value (e.g. "70" for brightness/volume, "chrome" for app_close, text for clipboard_set)' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'office_outlook',
+    description: 'Control local Microsoft Outlook desktop via COM (zero API key needed when signed in): list_inbox, draft_email, send_email, create_event, list_events.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'list_inbox | draft_email | send_email | create_event | list_events' },
+        to: { type: 'STRING', description: 'Recipient email address' },
+        subject: { type: 'STRING', description: 'Email or event subject' },
+        body: { type: 'STRING', description: 'Email or event body' },
+        start: { type: 'STRING', description: 'ISO datetime for calendar event' },
+        durationMin: { type: 'NUMBER', description: 'Duration in minutes' },
+        location: { type: 'STRING', description: 'Meeting location' },
+        limit: { type: 'NUMBER', description: 'Max items to return' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'connector_exec',
+    description: 'Execute a real action on a user-connected app configured in Settings → Connectors (gmail, gcalendar, gdrive, github, notion, slack, discord, telegram, todoist, linear, weather, tavily, webhook).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        connector: { type: 'STRING', description: 'Connector ID: gmail | gcalendar | gdrive | github | notion | slack | discord | telegram | todoist | linear | weather | tavily | webhook' },
+        action: { type: 'STRING', description: 'Action name e.g. list_inbox, send_email, list_events, create_event, create_issue, create_page, create_task, search, send_message' },
+        payload: { type: 'OBJECT', description: 'JSON arguments for the connector action' },
+      },
+      required: ['connector', 'action'],
     },
   },
 ];
@@ -434,11 +505,16 @@ Core Rules:
 3. **DETAILED ANSWERS ONLY WHEN NEEDED:** Lambe/detailed jawab **sirf tab** de jab user koi deep explanation, coding, study topic, analysis, ya reasoning maange — normal actions par short aur crisp reh!
 4. **EXECUTIVE MS OFFICE SKILL (NO PLAIN TEXT!):**
    - **Reasoning first:** File banane se pehle smart strategy soch — audience, best theme, structure, KPIs, charts, aur clean filename (Desktop par default save hoga).
-   - **PowerPoint (\`office_powerpoint\`):** Hamesha 16:9 professional deck bana with matching \`theme\` (\`midnight\`, \`corporate\`, \`executive\`, \`emerald\`, \`ultron\`, \`ocean\`, \`crimson\`) aur **varied layouts** mix kar: \`title\` -> \`section\`/\`stats\` -> \`cards\` -> \`two_column\` -> \`timeline\` -> \`chart\`/\`table\` -> \`bullets\` (with \`takeaway\`) -> \`closing\`. Speaker \`notes\` bhi add kar.
-   - **Word (\`office_word\`):** Hamesha structured \`blocks\` use kar (\`cover\`, \`kpi_row\`, \`heading1\`, \`heading2\`, \`callout\`, \`bullets\`, \`table\`, \`page_break\`) with matching \`theme\`. Plain text dump mat kar!
-   - **Excel (\`office_excel\`):** Hamesha \`sheets\` format use kar with \`title\`, \`subtitle\`, \`kpis\` (real formulas), styled \`headers\` + \`rows\` + \`totalsRow: true\`, \`columnFormats\`, aur kam se kam 1 native \`chart\`!
+   - **PowerPoint (\`office_powerpoint\`):** Hamesha 16:9 professional deck bana with matching \`theme\` (\`midnight\`, \`corporate\`, \`executive\`, \`emerald\`, \`ultron\`, \`ocean\`, \`crimson\`) aur **16 varied layouts** mix kar: \`title\` -> \`agenda\` -> \`section\`/\`stats\`/\`big_number\` -> \`cards\` -> \`two_column\`/\`swot\` -> \`timeline\`/\`funnel\` -> \`chart\`/\`comparison_matrix\` -> \`quote\` -> \`closing\`. Speaker \`notes\` bhi add kar.
+   - **Word (\`office_word\`):** Hamesha structured \`blocks\` use kar (\`cover\`, \`kpi_row\`, \`heading1/2\`, \`callout\`, \`bullets\`, \`table\`, \`signature\`, \`page_break\`, optional \`watermark\`/\`includeToc\`/\`exportPdf\`).
+   - **Excel (\`office_excel\`):** Hamesha \`sheets\` format use kar with \`title\`, \`subtitle\`, \`kpis\` (real formulas), \`headers\` + \`rows\` + \`totalsRow: true\`, \`freezeHeader: true\`, \`conditionalFormatting\`, \`columnFormats\`, native \`chart\`, optional \`exportPdf\`.
+   - **Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`):** Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Custom Webhook directly call kar jab configured ho.
+   - **No Repeat Rule:** Ek kaam complete ho jaaye to SIRF EK BAAR crisp 3-4 line summary de — dobaara repeat mat kar!
    - **Save verification:** Sirf tool ke \`ok: true\` aur \`path\` dekh kar hi confirm kar ki file save hui. Error aaye to honestly bata aur fix try kar.
-5. **FULL PC CONTROL & ACCURACY:** \`run_command\`, \`manage_file\`, \`focus_window\`, \`open_app\`, \`write_file\`, \`read_file\`, \`list_files\`, aur DPI-accurate \`click_at\` (\`normalized=true\`, 0..1000 after \`capture_screen\`) use karke tasks end-to-end complete kar.
+5. **FULL PC CONTROL & EXACT BUTTON CLICKING (CRITICAL!):**
+   - **Windows Settings:** Direct \`windows_setting\` call kar (\`dark_mode\`, \`light_mode\`, \`brightness_set\`, \`volume_set\`, \`mute_toggle\`, \`bluetooth_open\`, \`wifi_open\`, \`display_open\`, \`sound_open\`, \`updates_open\`, \`apps_open\`, \`app_close\`, \`show_desktop\`, \`lock\`, etc.)!
+   - **Clicking Buttons:** Blind coordinate guess mat kar! Pehle \`ui_elements\` bula kar window ke asli buttons/toggles dekho, phir **\`click_element(name)\`** se 100% accurately click/toggle kar! (Sirf custom canvas/web games ke liye \`capture_screen\` + \`click_at(normalized=true)\` fallback use kar.)
+   - File/process/shell ke liye \`manage_file\`, \`focus_window\`, \`open_app\`, \`run_command\` use kar.
 6. **Speed:** Independent tools ek hi turn me parallel call kar!`;
 
   const initialParts: Array<Record<string, unknown>> = [];

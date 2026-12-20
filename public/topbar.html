@@ -12,42 +12,33 @@
     font-family: "Segoe UI", system-ui, sans-serif;
     user-select: none;
   }
+  /* Clean BUTTON-ONLY floating Top Bar (all status text now lives below the ULTRON Pet!) */
   .bar {
     -webkit-app-region: drag;
-    height: 40px;
-    margin: 2px 4px;
+    height: 38px;
+    margin: 3px 4px;
     padding: 0 8px 0 12px;
     border-radius: 999px;
     background: rgba(8, 11, 17, 0.92);
     border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
     color: #F4F6F9;
   }
-  .left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .left { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
   .dot {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background: var(--acc, #FF2A1F);
-    box-shadow: 0 0 12px var(--acc, #FF2A1F);
-    flex-shrink: 0;
+    box-shadow: 0 0 11px var(--acc, #FF2A1F);
   }
   .dot.live { animation: pulse 1.3s ease-in-out infinite; }
-  @keyframes pulse { 0%,100%{transform:scale(1);opacity:.8} 50%{transform:scale(1.3);opacity:1} }
-  .brand { font-size: 10px; font-weight: 700; letter-spacing: 0.18em; color: #F4F6F9; flex-shrink: 0; }
-  .status {
-    font-family: Consolas, monospace;
-    font-size: 10px;
-    color: #9FB0C2;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .meter { display: flex; align-items: center; gap: 2px; height: 14px; flex-shrink: 0; }
+  @keyframes pulse { 0%,100%{transform:scale(1);opacity:.78} 50%{transform:scale(1.32);opacity:1} }
+  .meter { display: flex; align-items: center; gap: 2px; height: 14px; }
   .meter span { width: 2.5px; border-radius: 2px; background: var(--acc, #FF2A1F); height: 22%; transition: height 80ms; }
   .actions { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
   button {
@@ -65,50 +56,51 @@
   }
   button:hover { background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.28); }
   .btn-pause.paused { background: var(--acc, #FF2A1F); color: #090B0E; border-color: transparent; }
+  .btn-pet.on { border-color: var(--acc, #FF2A1F); color: var(--acc, #FF2A1F); background: rgba(255,255,255,0.08); }
   .btn-stop { border-color: rgba(240,82,82,0.48); color: #FF8C8C; background: rgba(240,82,82,0.12); }
   .btn-stop:hover { background: rgba(240,82,82,0.26); }
 </style>
 </head>
 <body>
-  <div class="bar" id="bar">
+  <div class="bar">
     <div class="left">
       <span class="dot live" id="dot"></span>
-      <span class="brand">ULTRON</span>
       <div class="meter" id="meter">
-        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span>
       </div>
-      <span class="status" id="status">LISTENING…</span>
     </div>
     <div class="actions">
       <button id="pauseBtn" class="btn-pause">PAUSE</button>
+      <button id="petBtn" class="btn-pet on">PET</button>
       <button id="hudBtn">HUD</button>
       <button id="stopBtn" class="btn-stop">STOP</button>
     </div>
   </div>
   <script>
     const dot = document.getElementById('dot');
-    const status = document.getElementById('status');
     const pauseBtn = document.getElementById('pauseBtn');
+    const petBtn = document.getElementById('petBtn');
     const hudBtn = document.getElementById('hudBtn');
     const stopBtn = document.getElementById('stopBtn');
     const bars = Array.from(document.querySelectorAll('#meter span'));
 
     pauseBtn.addEventListener('click', () => window.ultronTopBar?.sendAction('toggle-pause'));
+    petBtn.addEventListener('click', () => window.ultronTopBar?.sendAction('toggle-pet'));
     hudBtn.addEventListener('click', () => window.ultronTopBar?.sendAction('show-hud'));
     stopBtn.addEventListener('click', () => window.ultronTopBar?.sendAction('stop'));
 
     window.ultronTopBar?.onUpdate((d) => {
       if (!d) return;
       if (d.accent) document.documentElement.style.setProperty('--acc', d.accent);
-      if (d.status) status.textContent = d.status;
       const paused = Boolean(d.paused);
       pauseBtn.textContent = paused ? 'RESUME' : 'PAUSE';
       pauseBtn.classList.toggle('paused', paused);
+      petBtn.classList.toggle('on', d.petVisible !== false);
       dot.classList.toggle('live', !paused);
       dot.style.opacity = paused ? '0.45' : '1';
       const lvl = paused ? 0 : Math.max(0.08, Math.min(1, Number(d.level) || 0));
       bars.forEach((b, i) => {
-        const w = [0.55, 0.85, 1.0, 0.8, 0.5][i] || 0.7;
+        const w = [0.55, 1.0, 0.85, 0.5][i] || 0.7;
         b.style.height = Math.round(18 + lvl * w * 82) + '%';
       });
     });

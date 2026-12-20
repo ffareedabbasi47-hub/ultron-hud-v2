@@ -2,10 +2,13 @@ const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, desktopCapture
 const path = require('path');
 const fs = require('fs');
 const pc = require('./pcControl.cjs');
+const { officeOutlook } = require('./officeSkills.cjs');
+const { testConnector, execConnector } = require('./connectors.cjs');
 
 let mainWindow = null;
 let overlayWindow = null;
 let topBarWindow = null;
+let petWindow = null;
 let savedBounds = null;
 
 // Keep WebGL (OpenUltron Neural Orb + 3D Humanoid) working reliably on Windows
@@ -68,11 +71,117 @@ function writeVault(data) {
   }
 }
 
+function encryptStr(val) {
+  const s = String(val || '');
+  if (!s) return { v: '', enc: false };
+  if (safeStorage.isEncryptionAvailable()) {
+    return { v: safeStorage.encryptString(s).toString('base64'), enc: true };
+  }
+  return { v: Buffer.from(s, 'utf8').toString('base64'), enc: false };
+}
+function decryptStr(entry) {
+  if (!entry || !entry.v) return '';
+  try {
+    const buf = Buffer.from(entry.v, 'base64');
+    if (entry.enc && safeStorage.isEncryptionAvailable()) return safeStorage.decryptString(buf);
+    return buf.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+function maskVal(val) {
+  const s = String(val || '');
+  if (!s) return '';
+  if (s.length <= 8) return '••••••••';
+  return `${s.slice(0, 4)}••••${s.slice(-4)}`;
+}
+function getConnectorCreds(id) {
+  const vault = readVault();
+  const rec = vault.connectors?.[id];
+  if (!rec || !rec.fields) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(rec.fields)) out[k] = decryptStr(v);
+  return out;
+}
+
+function ensurePetWindow() {
+  if (petWindow && !petWindow.isDestroyed()) return petWindow;
+  const d = screen.getPrimaryDisplay();
+  const vault = readVault();
+  const petW = 192;
+  const petH = 212;
+  const defaultX = Math.round(d.workArea.x + d.workArea.width - petW - 22);
+  const defaultY = Math.round(d.workArea.y + d.workArea.height - petH - 28);
+  const px = typeof vault.petPos?.x === 'number' ? vault.petPos.x : defaultX;
+  const py = typeof vault.petPos?.y === 'number' ? vault.petPos.y : defaultY;
+
+  petWindow = new BrowserWindow({
+    x: px,
+    y: py,
+    width: petW,
+    height: petH,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: true,
+    focusable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'petPreload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  petWindow.setAlwaysOnTop(true, 'screen-saver');
+
+  let moveTimer = null;
+  petWindow.on('move', () => {
+    if (moveTimer) clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => {
+      if (!petWindow || petWindow.isDestroyed()) return;
+      const [x, y] = petWindow.getPosition();
+      const v = readVault();
+      v.petPos = { x, y };
+      writeVault(v);
+    }, 350);
+  });
+
+  const petDist = path.join(__dirname, '..', 'dist', 'pet.html');
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) petWindow.loadURL(`${devUrl}/pet.html`);
+  else if (fs.existsSync(petDist)) petWindow.loadFile(petDist);
+  else petWindow.loadFile(path.join(__dirname, '..', 'public', 'pet.html'));
+
+  petWindow.on('closed', () => { petWindow = null; });
+  return petWindow;
+}
+
+function sendPet(payload) {
+  const win = ensurePetWindow();
+  if (!win || win.isDestroyed()) return;
+  if (payload.visible === false) {
+    if (win.isVisible()) win.hide();
+    return;
+  }
+  if (payload.visible === true && !win.isVisible()) win.showInactive();
+  const send = () => {
+    if (!win.isDestroyed()) win.webContents.send('ultron:pet-data', payload);
+  };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  else send();
+}
+
 function ensureTopBarWindow() {
   if (topBarWindow && !topBarWindow.isDestroyed()) return topBarWindow;
   const d = screen.getPrimaryDisplay();
-  const barW = 412;
-  const barH = 46;
+  const barW = 316;
+  const barH = 44;
   topBarWindow = new BrowserWindow({
     x: Math.round(d.workArea.x + (d.workArea.width - barW) / 2),
     y: d.workArea.y + 8,
@@ -245,6 +354,7 @@ function createWindow() {
   mainWindow.on('closed', () => {
     if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
     if (topBarWindow && !topBarWindow.isDestroyed()) topBarWindow.close();
+    if (petWindow && !petWindow.isDestroyed()) petWindow.close();
     mainWindow = null;
   });
 }
@@ -270,7 +380,7 @@ function registerShortcuts() {
   }
 }
 
-// Forward floating Top Bar actions straight to mainWindow!
+// Forward floating Top Bar & Pet actions straight to mainWindow!
 ipcMain.on('ultron:topbar-action', (_e, action) => {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (action === 'show-hud') {
@@ -281,9 +391,90 @@ ipcMain.on('ultron:topbar-action', (_e, action) => {
   mainWindow.webContents.send('ultron:topbar-action', action);
 });
 
+ipcMain.on('ultron:pet-action', (_e, action) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (action === 'show-hud') {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  mainWindow.webContents.send('ultron:pet-action', action);
+});
+
+ipcMain.handle('ultron:pet-update', (_e, payload) => {
+  sendPet(payload || { visible: false });
+  return true;
+});
+
 ipcMain.handle('ultron:topbar-update', (_e, payload) => {
   sendTopBar(payload || { visible: false });
   return true;
+});
+
+// Encrypted Connectors Hub IPC
+ipcMain.handle('ultron:connectors-list', () => {
+  const vault = readVault();
+  const map = vault.connectors || {};
+  const result = {};
+  for (const [id, rec] of Object.entries(map)) {
+    const maskedFields = {};
+    for (const [fk, fv] of Object.entries(rec.fields || {})) {
+      maskedFields[fk] = maskVal(decryptStr(fv));
+    }
+    result[id] = {
+      id,
+      enabled: rec.enabled !== false,
+      configured: Object.values(maskedFields).some(Boolean),
+      statusMessage: rec.statusMessage || '',
+      lastTestedOk: rec.lastTestedOk,
+      maskedFields,
+    };
+  }
+  return result;
+});
+
+ipcMain.handle('ultron:connectors-save', (_e, { id, fields }) => {
+  const vault = readVault();
+  if (!vault.connectors) vault.connectors = {};
+  const prev = vault.connectors[id] || { enabled: true, fields: {} };
+  const nextFields = { ...(prev.fields || {}) };
+  for (const [k, v] of Object.entries(fields || {})) {
+    const clean = String(v || '').trim();
+    if (clean) nextFields[k] = encryptStr(clean);
+  }
+  vault.connectors[id] = { ...prev, enabled: true, fields: nextFields };
+  writeVault(vault);
+  return true;
+});
+
+ipcMain.handle('ultron:connectors-toggle', (_e, { id, enabled }) => {
+  const vault = readVault();
+  if (vault.connectors?.[id]) {
+    vault.connectors[id].enabled = Boolean(enabled);
+    writeVault(vault);
+  }
+  return true;
+});
+
+ipcMain.handle('ultron:connectors-disconnect', (_e, id) => {
+  const vault = readVault();
+  if (vault.connectors?.[id]) {
+    delete vault.connectors[id];
+    writeVault(vault);
+  }
+  return true;
+});
+
+ipcMain.handle('ultron:connectors-test', async (_e, id) => {
+  const creds = getConnectorCreds(id);
+  const res = await testConnector(id, creds);
+  const vault = readVault();
+  if (vault.connectors?.[id]) {
+    vault.connectors[id].lastTestedOk = Boolean(res.ok);
+    vault.connectors[id].statusMessage = res.message || '';
+    writeVault(vault);
+  }
+  return res;
 });
 
 ipcMain.handle('ultron:window-control', (_e, action) => {
@@ -445,41 +636,78 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       return pc.clickAt(args.x, args.y, args.button || 'left', Boolean(args.double), Boolean(args.normalized));
     }
     case 'office_word': {
-      sendOverlay({ active: true, status: 'WORD • DESIGNING LIVE…' });
+      sendPet({ mode: 'working', status: 'Word: designing document…' });
+      sendOverlay({ active: true, status: 'WORD • LIVE' });
       const res = await pc.officeWord(args);
-      sendOverlay({ active: true, status: res.ok ? `SAVED: ${path.basename(res.path)}` : 'WORD ERROR' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `Saved: ${path.basename(res.path)}` : 'Word error' });
       return res;
     }
     case 'office_excel': {
-      sendOverlay({ active: true, status: 'EXCEL • BUILDING DASHBOARD…' });
+      sendPet({ mode: 'working', status: 'Excel: building dashboard…' });
+      sendOverlay({ active: true, status: 'EXCEL • LIVE' });
       const res = await pc.officeExcel(args);
-      sendOverlay({ active: true, status: res.ok ? `SAVED: ${path.basename(res.path)}` : 'EXCEL ERROR' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `Saved: ${path.basename(res.path)}` : 'Excel error' });
       return res;
     }
     case 'office_powerpoint': {
-      sendOverlay({ active: true, status: 'POWERPOINT • DESIGNING SLIDES…' });
+      sendPet({ mode: 'working', status: `PPT: designing ${(args.slides || []).length || 1} slides…` });
+      sendOverlay({ active: true, status: 'POWERPOINT • LIVE' });
       const res = await pc.officePowerPoint(args);
-      sendOverlay({ active: true, status: res.ok ? `SAVED: ${path.basename(res.path)}` : 'PPT ERROR' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `Saved: ${path.basename(res.path)}` : 'PPT error' });
+      return res;
+    }
+    case 'office_outlook': {
+      sendPet({ mode: 'working', status: `Outlook: ${args.action || 'inbox'}…` });
+      const res = await officeOutlook(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `Outlook ${args.action || 'done'}` : 'Outlook unavailable' });
+      return res;
+    }
+    case 'connector_exec': {
+      const cid = String(args.connector || '').toLowerCase();
+      sendPet({ mode: 'working', status: `${cid}: ${args.action || 'running'}…` });
+      const creds = getConnectorCreds(cid);
+      const res = await execConnector(cid, args.action || 'default', args.payload || args, creds);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `${cid} done` : `${cid} error` });
       return res;
     }
     case 'focus_window': {
-      sendOverlay({ active: true, status: `FOCUS • ${String(args.name || '').toUpperCase()}` });
+      sendPet({ mode: 'working', status: `Focusing ${args.name || 'app'}…` });
       return pc.focusWindow(args.name);
     }
     case 'manage_file': {
-      sendOverlay({ active: true, status: `FILE • ${String(args.action || '').toUpperCase()}` });
-      return pc.manageFile(args);
+      sendPet({ mode: 'working', status: `File: ${args.action || 'action'}…` });
+      const res = pc.manageFile(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `File ${args.action} ok` : 'File error' });
+      return res;
+    }
+    case 'ui_elements': {
+      sendPet({ mode: 'thinking', status: 'Scanning UI buttons…' });
+      return pc.uiElements(args);
+    }
+    case 'click_element': {
+      sendPet({ mode: 'working', status: `Clicking "${args.name || 'button'}"…` });
+      const res = await pc.clickElement(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `Clicked: ${res.clicked || args.name}` : 'Button not found' });
+      return res;
+    }
+    case 'windows_setting': {
+      sendPet({ mode: 'working', status: `Setting: ${args.action || 'Windows'}…` });
+      const res = await pc.windowsSetting(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `Setting updated` : 'Setting error' });
+      return res;
     }
     case 'scroll': return pc.scrollWheel(args.delta);
     case 'type_text': return pc.typeText(args.text);
     case 'press_hotkey': return pc.pressHotkey(args.keys);
     case 'open_app': {
-      sendOverlay({ active: true, status: `OPENING • ${String(args.target || '').toUpperCase()}` });
+      sendPet({ mode: 'working', status: `Opening ${args.target || 'app'}…` });
       return pc.openTarget(args.target);
     }
     case 'run_command': {
-      sendOverlay({ active: true, status: 'RUNNING COMMAND…' });
-      return pc.runShell(args.command);
+      sendPet({ mode: 'working', status: 'Running command…' });
+      const res = await pc.runShell(args.command);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Command done' : 'Command failed' });
+      return res;
     }
     case 'list_files': return pc.listFiles(args.path);
     case 'read_file': return pc.readFileText(args.path);

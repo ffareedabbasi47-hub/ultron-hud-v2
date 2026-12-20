@@ -65,10 +65,19 @@ export interface OverlayPayload {
 export interface TopBarPayload {
   visible: boolean;
   accent?: string;
-  status?: string;
   paused?: boolean;
+  petVisible?: boolean;
   level?: number;
   speaking?: boolean;
+}
+
+export interface PetPayload {
+  visible?: boolean;
+  mode?: 'idle' | 'listening' | 'thinking' | 'working' | 'speaking' | 'paused' | 'done' | 'error';
+  status?: string;
+  accent?: string;
+  avatarMode?: AvatarMode;
+  level?: number;
 }
 
 export interface GeminiSettings {
@@ -84,6 +93,7 @@ export interface GeminiSettings {
   handsFreeVoice: boolean;
   voiceReplyTts: boolean;
   autoSkydive: boolean;
+  petEnabled: boolean;
   soundEffects: boolean;
   theme: ThemePreset;
   avatarMode: AvatarMode;
@@ -97,7 +107,14 @@ export interface NativeBridge {
   setAlwaysOnTop: (onTop: boolean) => Promise<boolean>;
   updateOverlay: (payload: OverlayPayload) => Promise<boolean>;
   updateTopBar?: (payload: TopBarPayload) => Promise<boolean>;
-  onTopBarAction?: (cb: (action: 'toggle-pause' | 'stop' | 'show-hud') => void) => () => void;
+  onTopBarAction?: (cb: (action: 'toggle-pause' | 'toggle-pet' | 'stop' | 'show-hud') => void) => () => void;
+  updatePet?: (payload: PetPayload) => Promise<boolean>;
+  onPetAction?: (cb: (action: 'toggle-pause' | 'hide-pet' | 'stop' | 'show-hud') => void) => () => void;
+  connectorsList?: () => Promise<Record<string, { id: string; enabled: boolean; configured: boolean; statusMessage?: string; lastTestedOk?: boolean; maskedFields?: Record<string, string> }>>;
+  connectorSave?: (id: string, fields: Record<string, string>) => Promise<boolean>;
+  connectorToggle?: (id: string, enabled: boolean) => Promise<boolean>;
+  connectorDisconnect?: (id: string) => Promise<boolean>;
+  connectorTest?: (id: string) => Promise<{ ok: boolean; message: string }>;
   saveApiKey: (key: string) => Promise<boolean>;
   loadApiKey: () => Promise<{ key: string; encrypted: boolean }>;
   captureScreen: (opts?: { hideSelf?: boolean }) => Promise<string | null>;

@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "5.3.0",
-  "description": "ULTRON v5.3.0 — Pro MS Office Studio (Word/Excel/PowerPoint Designer), Live Visible Execution, Verified Save, Parallel Tools & Concise 3-4 Line Replies",
+  "version": "6.0.0",
+  "description": "ULTRON v6.0.0 — Creative MS Office Studio (Word/Excel/PPT/Outlook), Floating Draggable Pet + Clean Top Bar, Hard Dedup Guard & Encrypted Connectors Hub",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {
