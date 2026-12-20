@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "5.2.0",
-  "description": "ULTRON v5.2 — Fixed Continuous Silence PCM & Dedup, Spatial Backdrop, Smart Windows Actions & 3 OpenUltron Models",
+  "version": "5.2.1",
+  "description": "ULTRON v5.2.1 — Fixed Live Voice END_SENSITIVITY_LOW, 4K Crisp 96k-Grain OpenUltron Models, Clean Button Spacing & High-Contrast Multi-Theme HUD",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

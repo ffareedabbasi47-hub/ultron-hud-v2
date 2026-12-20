@@ -53,6 +53,7 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
       'text-[#B6C0CC] font-medium border border-transparent hover:text-[#F4F6F9] hover:bg-white/[0.06]',
   }[variant];
 
+  const innerGap = size === 'sm' ? 'gap-1.5' : 'gap-2';
   return (
     <motion.button
       ref={btnRef}
@@ -72,7 +73,7 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
           background: `radial-gradient(95px circle at ${spot.x}% ${spot.y}%, rgba(255,255,255,${variant === 'primary' ? '0.28' : '0.14'}), transparent 72%)`,
         }}
       />
-      <span className="relative z-10 inline-flex items-center gap-inherit">{children}</span>
+      <span className={`relative z-10 inline-flex items-center ${innerGap}`}>{children}</span>
     </motion.button>
   );
 };

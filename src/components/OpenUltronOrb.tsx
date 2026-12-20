@@ -45,12 +45,12 @@ export const OpenUltronOrb: React.FC<OpenUltronOrbProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
     canvas.width = Math.round(size * dpr);
     canvas.height = Math.round(size * dpr);
 
-    // 48k grains gives silky smooth rendering on both GPU and software SwiftShader
-    const grains = size >= 320 ? 52000 : 24000;
+    // Full 4K-sharp OpenUltron v3 grain density (96,000 grains!)
+    const grains = size >= 320 ? 96000 : 32000;
     const orb = NeuralOrb.create(canvas, grains);
     if (!orb) {
       setFallback(true);

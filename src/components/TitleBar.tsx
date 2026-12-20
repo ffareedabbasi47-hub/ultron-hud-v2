@@ -63,7 +63,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
         <span className="hidden md:inline-flex items-center gap-1.5 font-mono text-[9.5px] text-[#8B97A5]">
           <span className={`w-1.5 h-1.5 rounded-full ${apiConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-          {latencyMs > 0 ? `${latencyMs}ms` : apiConnected ? 'ONLINE' : 'SETUP'}
+          {latencyMs > 0 && latencyMs < 15000 ? `${latencyMs}ms` : apiConnected ? 'ONLINE' : 'SETUP'}
         </span>
       </div>
 

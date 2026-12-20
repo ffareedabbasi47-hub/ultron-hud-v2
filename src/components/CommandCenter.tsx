@@ -87,12 +87,12 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-4 pt-3 pb-1">
-      {/* Rich Cinematic Spatial Chamber Backdrop (ZERO ugly dead-black void!) */}
+      {/* Rich Cinematic Spatial Chamber Backdrop (crisp high-contrast obsidian core + styled outer HUD!) */}
       <SpatialStageBackdrop theme={theme} active={liveActive || speaking} />
 
-      {/* FULL-BLEED AUTHENTIC OPENULTRON: 3D HUMANOID, WEBGL2 NEURAL ORB, OR CLASSIC SPHERE */}
+      {/* FULL-CLARITY 4K OPENULTRON: 3D HUMANOID, 96K-GRAIN WEBGL2 NEURAL ORB, OR CLASSIC SPHERE */}
       {avatarMode === 'humanoid' ? (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden" style={{ mixBlendMode: 'screen' }}>
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <HumanoidCore
             state={coreState}
             theme={theme}
@@ -102,10 +102,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           />
         </div>
       ) : avatarMode === 'sphere' ? (
-        <div
-          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
-          style={{ mixBlendMode: 'screen' }}
-        >
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           <OpenUltronSphere
             state={coreState}
             theme={theme}
@@ -114,14 +111,11 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           />
         </div>
       ) : (
-        <div
-          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
-          style={{ mixBlendMode: 'screen' }}
-        >
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           <OpenUltronOrb
             state={coreState}
             theme={theme}
-            size={600}
+            size={640}
             micLevel={micLevel}
             aiLevel={aiLevel}
             speaking={speaking}

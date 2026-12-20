@@ -57,7 +57,7 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setClearColor(0x000000, 1);
-renderer.setPixelRatio(1);   // full window: 1x is plenty under bloom
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));   // crisp 2K/4K sharp particles under bloom
 const scene = new THREE.Scene();
 scene.background = (() => {
   const c = document.createElement('canvas'); c.width = 512; c.height = 512;

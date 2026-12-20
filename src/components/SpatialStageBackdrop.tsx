@@ -19,13 +19,13 @@ export const SpatialStageBackdrop: React.FC<SpatialStageBackdropProps> = ({ them
 
   return (
     <div className="pointer-events-none select-none absolute inset-0 overflow-hidden" aria-hidden="true">
-      {/* Layered deep atmospheric gradient (NOT flat black!) */}
+      {/* Deep high-contrast obsidian center so 4K particle models POP razor-sharp, with rich styled theme-tinted outer chamber */}
       <div
         className="absolute inset-0 transition-all duration-500"
         style={{
           background: `
-            radial-gradient(ellipse 56% 52% at 50% 48%, rgba(${pal.primaryRgb.join(',')}, 0.22) 0%, rgba(${pal.secondaryRgb.join(',')}, 0.11) 32%, rgba(12, 16, 26, 0.88) 68%, #070A12 100%),
-            linear-gradient(180deg, rgba(16, 21, 34, 0.92) 0%, rgba(10, 13, 21, 0.96) 50%, rgba(14, 18, 30, 0.94) 100%)
+            radial-gradient(circle at 50% 48%, rgba(4, 5, 8, 0.96) 0%, rgba(6, 7, 12, 0.88) 36%, rgba(${pal.primaryRgb.join(',')}, 0.14) 68%, rgba(${pal.secondaryRgb.join(',')}, 0.12) 100%),
+            linear-gradient(180deg, rgba(12, 16, 26, 0.96) 0%, #05060A 50%, rgba(12, 16, 26, 0.96) 100%)
           `,
         }}
       />

@@ -176,6 +176,8 @@ export class GeminiLiveEngine {
       noiseGate: params.noiseGate ?? 0.012,
     };
     this.paused = false;
+    this.lastUserSpeechAt = 0;
+    this.awaitingFirstAudio = false;
     this.executedCallIds.clear();
     this.callbacks.onState('connecting', 'Opening mic…');
 
@@ -251,7 +253,7 @@ Rules:
               automaticActivityDetection: {
                 disabled: false,
                 startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-                endOfSpeechSensitivity: 'END_SENSITIVITY_DEFAULT',
+                endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
                 prefixPaddingMs: 80,
                 silenceDurationMs: 650,
               },
@@ -297,7 +299,7 @@ Rules:
             if (inline?.data && inline.mimeType?.startsWith('audio/pcm')) {
               if (this.awaitingFirstAudio && this.lastUserSpeechAt > 0) {
                 const ttfa = Math.round(performance.now() - this.lastUserSpeechAt);
-                if (ttfa > 20 && ttfa < 15000) this.callbacks.onLatency(ttfa);
+                if (ttfa > 20 && ttfa < 10000) this.callbacks.onLatency(ttfa);
                 this.awaitingFirstAudio = false;
               }
               this.enqueuePcm24(inline.data);
@@ -516,6 +518,8 @@ Rules:
     this.setupDone = false;
     this.paused = false;
     this.executingTool = false;
+    this.lastUserSpeechAt = 0;
+    this.awaitingFirstAudio = false;
     this.callbacks.onMicTx?.(0);
     this.callbacks.onState('disconnected');
   }

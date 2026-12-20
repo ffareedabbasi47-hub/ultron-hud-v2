@@ -268,6 +268,7 @@ export default function App() {
     setMicLevel(0);
     setAiLevel(0);
     setMicTxKbps(0);
+    setLatencyMs(0);
     setBusy(false);
     setOverlayActive(false);
     window.ultronNative?.updateOverlay?.({ active: false });
@@ -299,6 +300,7 @@ export default function App() {
       setMicLevel(0);
       setAiLevel(0);
       setMicTxKbps(0);
+      setLatencyMs(0);
       setLiveDetail('');
       setCoreState('idle');
       window.ultronNative?.updateTopBar?.({ visible: false });
@@ -531,7 +533,9 @@ export default function App() {
         });
 
         setApiConnected(true);
-        setLatencyMs(res.latencyMs);
+        if (res.latencyMs > 0 && res.latencyMs < 15000) {
+          setLatencyMs(res.latencyMs);
+        }
         setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'ultron', text: res.reply, timestamp: nowStamp(), mode }]);
         sfx.stepDone();
         speak(res.reply);
