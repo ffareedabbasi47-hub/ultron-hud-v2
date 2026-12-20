@@ -123,8 +123,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </button>
 
         <span className="hidden lg:inline-flex font-mono text-[10.5px] tabular-nums text-[#7F8B99] items-center gap-1.5 pl-0.5">
-          {latencyMs}ms
-          <span className="w-1.5 h-1.5 rounded-full bg-[rgba(var(--ultron-cyan-rgb),0.85)]" />
+          {latencyMs > 0 ? `${latencyMs}ms` : 'IDLE'}
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              apiConnected ? 'bg-[rgba(var(--ultron-cyan-rgb),0.9)]' : 'bg-[#64748B]'
+            }`}
+          />
         </span>
 
         <button

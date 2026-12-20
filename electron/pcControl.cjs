@@ -1,5 +1,6 @@
 const { execFile, exec } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { shell } = require('electron');
 
@@ -16,13 +17,70 @@ function runPowerShell(script, timeoutMs = 20000) {
       (err, stdout, stderr) => {
         resolve({
           ok: !err,
-          stdout: String(stdout || '').slice(0, 8000),
+          stdout: String(stdout || '').slice(0, 10000),
           stderr: String(stderr || (err ? err.message : '')).slice(0, 4000),
           exitCode: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
         });
       }
     );
   });
+}
+
+let prevCpu = os.cpus();
+function getCpuPercent() {
+  const curr = os.cpus();
+  let idleDiff = 0;
+  let totalDiff = 0;
+  for (let i = 0; i < curr.length; i++) {
+    const a = prevCpu[i]?.times;
+    const b = curr[i]?.times;
+    if (!a || !b) continue;
+    const tA = a.user + a.nice + a.sys + a.idle + a.irq;
+    const tB = b.user + b.nice + b.sys + b.idle + b.irq;
+    idleDiff += b.idle - a.idle;
+    totalDiff += tB - tA;
+  }
+  prevCpu = curr;
+  if (totalDiff <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((1 - idleDiff / totalDiff) * 100)));
+}
+
+async function getOpenWindows() {
+  const ps = `
+Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle.Trim() -ne '' } |
+  Select-Object -Unique ProcessName, MainWindowTitle |
+  ConvertTo-Json -Compress
+`;
+  const r = await runPowerShell(ps, 6000);
+  if (!r.ok || !r.stdout.trim()) return [];
+  try {
+    const parsed = JSON.parse(r.stdout);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list
+      .filter((x) => x && x.ProcessName && x.ProcessName.toLowerCase() !== 'ultron')
+      .slice(0, 12)
+      .map((x) => ({ name: String(x.ProcessName), title: String(x.MainWindowTitle) }));
+  } catch {
+    return [];
+  }
+}
+
+function getSystemInfo() {
+  const total = os.totalmem() / 1024 ** 3;
+  const free = os.freemem() / 1024 ** 3;
+  return {
+    platform: process.platform,
+    hostname: os.hostname(),
+    username: os.userInfo().username,
+    totalMemGB: +total.toFixed(1),
+    usedMemGB: +(total - free).toFixed(1),
+    freeMemGB: +free.toFixed(1),
+    memPercent: Math.round(((total - free) / total) * 100),
+    cpuPercent: getCpuPercent(),
+    cpus: os.cpus().length,
+    uptimeMin: Math.floor(os.uptime() / 60),
+    homeDir: os.homedir(),
+  };
 }
 
 async function moveMouse(x, y) {
@@ -115,7 +173,6 @@ async function openTarget(target) {
     return { ok: true, opened: raw, kind: 'url' };
   }
 
-  // Common friendly app aliases on Windows
   const aliases = {
     chrome: 'chrome',
     edge: 'msedge',
@@ -164,7 +221,7 @@ async function runShell(command) {
 
 function listFiles(dirPath) {
   try {
-    const resolved = dirPath && dirPath.trim() ? path.resolve(dirPath) : process.env.USERPROFILE || process.cwd();
+    const resolved = dirPath && dirPath.trim() ? path.resolve(dirPath) : os.homedir();
     const entries = fs.readdirSync(resolved, { withFileTypes: true }).slice(0, 120);
     return {
       ok: true,
@@ -197,19 +254,6 @@ function writeFileText(filePath, content) {
   }
 }
 
-async function getSystemInfo() {
-  const os = require('os');
-  return {
-    platform: process.platform,
-    hostname: os.hostname(),
-    username: os.userInfo().username,
-    totalMemGB: +(os.totalmem() / 1024 ** 3).toFixed(1),
-    freeMemGB: +(os.freemem() / 1024 ** 3).toFixed(1),
-    cpus: os.cpus().length,
-    homeDir: os.homedir(),
-  };
-}
-
 module.exports = {
   moveMouse,
   clickAt,
@@ -222,4 +266,5 @@ module.exports = {
   readFileText,
   writeFileText,
   getSystemInfo,
+  getOpenWindows,
 };

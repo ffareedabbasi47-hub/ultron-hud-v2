@@ -109,7 +109,7 @@ export const CommandDock: React.FC<CommandDockProps> = ({
           value={input}
           onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={busy ? 'ULTRON is thinking…' : 'Ask or interrupt ULTRON…'}
+          placeholder={busy ? 'Executing on PC…' : isListening ? 'Listening… click mic to send audio' : 'Type command or click mic to speak…'}
           className="flex-1 min-w-0 bg-transparent text-[13px] text-[#F4F6F9] placeholder:text-[#6B7785] focus:outline-none px-1"
         />
 

@@ -22,7 +22,43 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   mode?: ControlMode;
-  steps?: string[];
+}
+
+export interface OpenWindowItem {
+  name: string;
+  title: string;
+}
+
+export interface SystemTelemetry {
+  sys: {
+    platform: string;
+    hostname: string;
+    username: string;
+    totalMemGB: number;
+    usedMemGB: number;
+    freeMemGB: number;
+    memPercent: number;
+    cpuPercent: number;
+    cpus: number;
+    uptimeMin: number;
+    homeDir: string;
+  };
+  windows: OpenWindowItem[];
+  display: { width: number; height: number };
+}
+
+export interface LiveModelInfo {
+  id: string;
+  displayName: string;
+  description?: string;
+}
+
+export interface OverlayPayload {
+  active: boolean;
+  accent?: string;
+  status?: string;
+  reticle?: { x: number; y: number; w?: number; h?: number; label?: string; sub?: string } | null;
+  cursor?: { x: number; y: number } | null;
 }
 
 export interface GeminiSettings {
@@ -43,10 +79,12 @@ export interface NativeBridge {
   windowControl: (action: 'minimize' | 'maximize' | 'close') => Promise<boolean>;
   setMiniMode: (mini: boolean) => Promise<boolean>;
   setAlwaysOnTop: (onTop: boolean) => Promise<boolean>;
+  updateOverlay: (payload: OverlayPayload) => Promise<boolean>;
   saveApiKey: (key: string) => Promise<boolean>;
   loadApiKey: () => Promise<{ key: string; encrypted: boolean }>;
-  captureScreen: () => Promise<string | null>;
+  captureScreen: (opts?: { hideSelf?: boolean }) => Promise<string | null>;
   getDisplaySize?: () => Promise<{ width: number; height: number; scaleFactor: number }>;
+  getTelemetry?: () => Promise<SystemTelemetry>;
   pcExec?: (tool: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   onHotkey: (callback: (kind: 'summon' | 'kill') => void) => () => void;
 }

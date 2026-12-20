@@ -5,10 +5,12 @@ contextBridge.exposeInMainWorld('ultronNative', {
   windowControl: (action) => ipcRenderer.invoke('ultron:window-control', action),
   setMiniMode: (mini) => ipcRenderer.invoke('ultron:set-mini-mode', mini),
   setAlwaysOnTop: (onTop) => ipcRenderer.invoke('ultron:set-always-on-top', onTop),
+  updateOverlay: (payload) => ipcRenderer.invoke('ultron:overlay-update', payload),
   saveApiKey: (key) => ipcRenderer.invoke('ultron:vault-save-key', key),
   loadApiKey: () => ipcRenderer.invoke('ultron:vault-load-key'),
-  captureScreen: () => ipcRenderer.invoke('ultron:capture-screen'),
+  captureScreen: (opts) => ipcRenderer.invoke('ultron:capture-screen', opts),
   getDisplaySize: () => ipcRenderer.invoke('ultron:get-display-size'),
+  getTelemetry: () => ipcRenderer.invoke('ultron:get-telemetry'),
   pcExec: (tool, args) => ipcRenderer.invoke('ultron:pc-exec', { tool, args }),
   onHotkey: (callback) => {
     const handler = (_event, kind) => callback(kind);

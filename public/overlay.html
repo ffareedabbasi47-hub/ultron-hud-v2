@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: transparent;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    pointer-events: none;
+  }
+  .halo {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    transition: opacity 260ms ease, box-shadow 260ms ease;
+    box-shadow: inset 0 0 0 2px var(--accent, rgba(242,182,77,0.55)), inset 0 0 42px var(--glow, rgba(69,217,245,0.18));
+    opacity: 0;
+  }
+  .halo.active { opacity: 1; }
+  .pill {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(9, 13, 20, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    color: #F4F6F9;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    opacity: 0;
+    transition: opacity 240ms ease, transform 240ms ease;
+  }
+  .pill.active { opacity: 1; }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent-solid, #F2B64D);
+    box-shadow: 0 0 12px var(--accent-solid, #F2B64D);
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100%{transform:scale(1);opacity:.8} 50%{transform:scale(1.3);opacity:1} }
+  .reticle {
+    position: fixed;
+    border-radius: 8px;
+    opacity: 0;
+    transition: left 260ms cubic-bezier(.22,1,.36,1), top 260ms cubic-bezier(.22,1,.36,1), width 260ms, height 260ms, opacity 200ms;
+    background: rgba(242,182,77,0.06);
+  }
+  .reticle.show { opacity: 1; }
+  .corner {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    border-color: var(--accent-solid, #F2B64D);
+    border-style: solid;
+    border-width: 0;
+  }
+  .tl { top: -2px; left: -2px; border-top-width: 2.5px; border-left-width: 2.5px; border-top-left-radius: 5px; }
+  .tr { top: -2px; right: -2px; border-top-width: 2.5px; border-right-width: 2.5px; border-top-right-radius: 5px; }
+  .bl { bottom: -2px; left: -2px; border-bottom-width: 2.5px; border-left-width: 2.5px; border-bottom-left-radius: 5px; }
+  .br { bottom: -2px; right: -2px; border-bottom-width: 2.5px; border-right-width: 2.5px; border-bottom-right-radius: 5px; }
+  .callout {
+    position: fixed;
+    max-width: 290px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(11, 15, 22, 0.92);
+    border: 1px solid var(--accent-solid, #F2B64D);
+    color: #F4F6F9;
+    font-size: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    transition: left 260ms cubic-bezier(.22,1,.36,1), top 260ms cubic-bezier(.22,1,.36,1), opacity 200ms;
+  }
+  .callout.show { opacity: 1; }
+  .callout-sub { font-size: 10px; color: #94A3B8; margin-top: 2px; font-family: Consolas, monospace; }
+  .cursor {
+    position: fixed;
+    width: 26px;
+    height: 26px;
+    transform: translate(-4px, -4px);
+    opacity: 0;
+    transition: left 360ms cubic-bezier(.22,1,.36,1), top 360ms cubic-bezier(.22,1,.36,1), opacity 200ms;
+    filter: drop-shadow(0 0 10px var(--accent-solid, #F2B64D));
+  }
+  .cursor.show { opacity: 1; }
+  .hint { font-family: Consolas, monospace; font-size: 10px; color: #94A3B8; }
+</style>
+</head>
+<body>
+  <div id="halo" class="halo"></div>
+  <div id="pill" class="pill">
+    <span class="dot"></span>
+    <span id="statusText">ULTRON SKYDIVE LIVE</span>
+    <span class="hint">• Alt+Shift+X stop</span>
+  </div>
+  <div id="reticle" class="reticle">
+    <span class="corner tl"></span><span class="corner tr"></span>
+    <span class="corner bl"></span><span class="corner br"></span>
+  </div>
+  <div id="callout" class="callout">
+    <div id="calloutTitle"></div>
+    <div id="calloutSub" class="callout-sub"></div>
+  </div>
+  <svg id="cursor" class="cursor" viewBox="0 0 24 24">
+    <path d="M4 3 L20 11 L13 13 L10 20 Z" fill="rgba(69,217,245,0.28)" stroke="#F2B64D" stroke-width="1.8" stroke-linejoin="round" />
+  </svg>
+  <script>
+    const halo = document.getElementById('halo');
+    const pill = document.getElementById('pill');
+    const statusText = document.getElementById('statusText');
+    const reticle = document.getElementById('reticle');
+    const callout = document.getElementById('callout');
+    const calloutTitle = document.getElementById('calloutTitle');
+    const calloutSub = document.getElementById('calloutSub');
+    const cursor = document.getElementById('cursor');
+
+    window.addEventListener('message', () => {});
+    if (window.ultronOverlay) {
+      window.ultronOverlay.onUpdate((payload) => {
+        if (!payload) return;
+        if (payload.accent) {
+          document.documentElement.style.setProperty('--accent-solid', payload.accent);
+          document.documentElement.style.setProperty('--accent', payload.accent + '88');
+        }
+        halo.classList.toggle('active', Boolean(payload.active));
+        pill.classList.toggle('active', Boolean(payload.active));
+        if (payload.status) statusText.textContent = payload.status;
+
+        if (payload.reticle) {
+          const { x, y, w, h, label, sub } = payload.reticle;
+          reticle.style.left = x + 'px';
+          reticle.style.top = y + 'px';
+          reticle.style.width = Math.max(36, w || 96) + 'px';
+          reticle.style.height = Math.max(32, h || 44) + 'px';
+          reticle.classList.add('show');
+
+          calloutTitle.textContent = label || 'Target Locked';
+          calloutSub.textContent = sub || '';
+          const cx = Math.min(window.innerWidth - 310, Math.max(16, x));
+          const cy = y > 90 ? y - 62 : y + Math.max(36, h || 44) + 12;
+          callout.style.left = cx + 'px';
+          callout.style.top = cy + 'px';
+          callout.classList.add('show');
+        } else {
+          reticle.classList.remove('show');
+          callout.classList.remove('show');
+        }
+
+        if (payload.cursor) {
+          cursor.style.left = payload.cursor.x + 'px';
+          cursor.style.top = payload.cursor.y + 'px';
+          cursor.classList.add('show');
+        } else {
+          cursor.classList.remove('show');
+        }
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,3 +1,5 @@
+import type { LiveModelInfo } from '../types/ultron';
+
 export interface GeminiResponse {
   reply: string;
   latencyMs: number;
@@ -14,12 +16,28 @@ export interface AgentToolStep {
 const PC_TOOL_DECLARATIONS = [
   {
     name: 'capture_screen',
-    description: 'Capture a live screenshot of the user Windows desktop to see what is on screen.',
+    description: 'Capture a live screenshot of the user real Windows desktop to inspect what is currently visible.',
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
+    name: 'highlight_on_screen',
+    description: 'Draw a real floating targeting reticle and callout directly OVER the user Windows desktop using normalized coordinates (0..1000). Use this in GUIDE mode or to show what you are about to click.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        x: { type: 'NUMBER', description: 'Center X coordinate normalized 0..1000' },
+        y: { type: 'NUMBER', description: 'Center Y coordinate normalized 0..1000' },
+        width: { type: 'NUMBER', description: 'Box width in pixels (default 120)' },
+        height: { type: 'NUMBER', description: 'Box height in pixels (default 56)' },
+        label: { type: 'STRING', description: 'Short callout label' },
+        sub: { type: 'STRING', description: 'Optional concise hint' },
+      },
+      required: ['x', 'y', 'label'],
+    },
+  },
+  {
     name: 'open_app',
-    description: 'Open a Windows application (chrome, vscode, notepad, calc, explorer, terminal, spotify, settings, whatsapp, paint, taskmgr) OR a full https:// URL.',
+    description: 'Open a Windows application (chrome, edge, vscode, notepad, calc, explorer, terminal, spotify, settings, whatsapp, paint, taskmgr) OR a full https:// URL.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -30,21 +48,23 @@ const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'click_at',
-    description: 'Move mouse cursor to screen coordinates (x, y) and click.',
+    description: 'Move mouse cursor and click on the real Windows desktop. Prefer normalized=true with coordinates in 0..1000 matching the captured screenshot.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        x: { type: 'NUMBER', description: 'X pixel coordinate' },
-        y: { type: 'NUMBER', description: 'Y pixel coordinate' },
+        x: { type: 'NUMBER', description: 'X coordinate (0..1000 when normalized=true)' },
+        y: { type: 'NUMBER', description: 'Y coordinate (0..1000 when normalized=true)' },
+        normalized: { type: 'BOOLEAN', description: 'Set true when using 0..1000 screenshot coordinates' },
         button: { type: 'STRING', description: 'left, right, or middle' },
         double: { type: 'BOOLEAN', description: 'Double click if true' },
+        label: { type: 'STRING', description: 'Short label shown on the live overlay' },
       },
       required: ['x', 'y'],
     },
   },
   {
     name: 'type_text',
-    description: 'Type plain text into the currently focused window.',
+    description: 'Type plain text into the currently focused Windows app.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -55,7 +75,7 @@ const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'press_hotkey',
-    description: 'Send a keyboard shortcut using SendKeys syntax (e.g. {ENTER}, ^c, ^v, ^l, %{TAB}, %{F4}, ^t).',
+    description: 'Press a keyboard shortcut using SendKeys syntax (e.g. {ENTER}, ^c, ^v, ^l, %{TAB}, %{F4}, ^t).',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -70,18 +90,18 @@ const PC_TOOL_DECLARATIONS = [
     parameters: {
       type: 'OBJECT',
       properties: {
-        delta: { type: 'NUMBER', description: 'Wheel delta, e.g. -360 or 360' },
+        delta: { type: 'NUMBER', description: 'Wheel delta, e.g. -400 or 400' },
       },
       required: ['delta'],
     },
   },
   {
     name: 'run_command',
-    description: 'Execute a Windows PowerShell command directly on the user PC and return stdout/stderr.',
+    description: 'Execute a Windows PowerShell command directly and return stdout/stderr.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        command: { type: 'STRING', description: 'PowerShell command line to run' },
+        command: { type: 'STRING', description: 'PowerShell command line' },
       },
       required: ['command'],
     },
@@ -120,49 +140,134 @@ const PC_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'get_open_windows',
+    description: 'List currently open visible Windows applications and window titles.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
     name: 'get_system_info',
-    description: 'Return PC hostname, username, RAM, CPU count, and home directory.',
+    description: 'Return real CPU %, RAM used/total GB, hostname, username, and home directory.',
     parameters: { type: 'OBJECT', properties: {} },
   },
 ];
 
-export function normalizeModelId(selection: string): string {
-  if (selection.includes('2.5-pro')) return 'gemini-2.5-pro';
-  if (selection.includes('2.0-flash')) return 'gemini-2.0-flash';
-  return 'gemini-2.5-flash';
+function scoreModel(id: string): number {
+  const s = id.toLowerCase();
+  let score = 0;
+  if (s.includes('gemini-4')) score += 100;
+  else if (s.includes('gemini-3.8')) score += 92;
+  else if (s.includes('gemini-3')) score += 85;
+  else if (s.includes('gemini-2.5')) score += 70;
+  else if (s.includes('gemini-2.0')) score += 20; // older
+  if (s.includes('flash') && !s.includes('lite')) score += 12;
+  if (s.includes('pro')) score += 10;
+  if (s.includes('carbon') || s.includes('neon')) score += 14;
+  if (s.includes('preview') || s.includes('exp')) score -= 3;
+  return score;
+}
+
+/**
+ * Fetches the REAL active models enabled for the user's own Gemini API key.
+ * Zero hardcoded dead models!
+ */
+export async function fetchLiveGeminiModels(apiKey: string): Promise<LiveModelInfo[]> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) return [];
+  const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}&pageSize=100`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody?.error?.message || `Failed to list models (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  const raw: Array<{
+    name?: string;
+    displayName?: string;
+    description?: string;
+    supportedGenerationMethods?: string[];
+  }> = Array.isArray(data?.models) ? data.models : [];
+
+  const filtered = raw
+    .filter((m) => {
+      const id = (m.name || '').replace(/^models\//, '').toLowerCase();
+      const methods = m.supportedGenerationMethods || [];
+      if (!methods.includes('generateContent')) return false;
+      if (!id.includes('gemini')) return false;
+      if (/embedding|imagen|veo|lyria|aqa|tts|audio-only|robotics|computer-use-001|gemini-1\.|gemini-2\.0/.test(id)) {
+        return false;
+      }
+      return true;
+    })
+    .map((m) => {
+      const id = (m.name || '').replace(/^models\//, '');
+      return {
+        id,
+        displayName: m.displayName || id,
+        description: m.description,
+      };
+    });
+
+  filtered.sort((a, b) => scoreModel(b.id) - scoreModel(a.id));
+  return filtered;
 }
 
 export async function testGeminiConnection(
   apiKey: string,
-  model = 'gemini-2.5-flash'
-): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+  preferredModel?: string
+): Promise<{ ok: boolean; latencyMs: number; message: string; models: LiveModelInfo[]; selectedModel: string }> {
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
-    return { ok: false, latencyMs: 0, message: 'Enter your Gemini API key first.' };
+    return { ok: false, latencyMs: 0, message: 'Enter your Gemini API key first.', models: [], selectedModel: '' };
   }
-  const resolvedModel = normalizeModelId(model);
   const start = performance.now();
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${resolvedModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
-    const res = await fetch(url, {
+    const models = await fetchLiveGeminiModels(cleanKey);
+    if (!models.length) {
+      return {
+        ok: false,
+        latencyMs: Math.round(performance.now() - start),
+        message: 'Key responded, but no active Gemini generateContent models were returned.',
+        models: [],
+        selectedModel: '',
+      };
+    }
+    const chosen =
+      (preferredModel && models.find((m) => m.id === preferredModel)?.id) || models[0].id;
+
+    const genUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosen)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+    const res = await fetch(genUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: 'Reply with exactly: ONLINE' }] }],
-        generationConfig: { maxOutputTokens: 12, temperature: 0 },
+        contents: [{ parts: [{ text: 'Reply with: ONLINE' }] }],
+        generationConfig: { maxOutputTokens: 16, temperature: 0 },
       }),
     });
     const latencyMs = Math.round(performance.now() - start);
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      return { ok: false, latencyMs, message: errBody?.error?.message || `HTTP ${res.status}` };
+      return {
+        ok: false,
+        latencyMs,
+        message: errBody?.error?.message || `HTTP ${res.status} on ${chosen}`,
+        models,
+        selectedModel: chosen,
+      };
     }
-    return { ok: true, latencyMs, message: `Connected directly to ${resolvedModel}` };
+    return {
+      ok: true,
+      latencyMs,
+      message: `Live • ${chosen} (${models.length} active models fetched)`,
+      models,
+      selectedModel: chosen,
+    };
   } catch (err) {
     return {
       ok: false,
       latencyMs: Math.round(performance.now() - start),
       message: err instanceof Error ? err.message : 'Network error',
+      models: [],
+      selectedModel: '',
     };
   }
 }
@@ -170,25 +275,42 @@ export async function testGeminiConnection(
 export async function runAutonomousUltron(params: {
   apiKey: string;
   model: string;
-  prompt: string;
+  prompt?: string;
+  audioBase64?: string;
+  audioMime?: string;
   mode: 'guide' | 'act';
   screenDataUrl?: string | null;
   onToolStep?: (step: AgentToolStep) => void;
   shouldAbort?: () => boolean;
 }): Promise<GeminiResponse> {
   const cleanKey = params.apiKey.trim();
-  const resolvedModel = normalizeModelId(params.model);
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${resolvedModel}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+  const resolvedModel = params.model.trim() || 'gemini-3.8-flash';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
   const start = performance.now();
   const hasNativePc = Boolean(window.ultronNative?.pcExec);
 
-  const systemInstruction = `You are ULTRON — a calm, razor-sharp, hands-free desktop AI modeled after Tony Stark's J.A.R.V.I.S.
-You have FULL direct access to the user's Windows PC via tools when running in the desktop app.
-Do NOT ask for click confirmations — execute the user's requested command directly and efficiently.
-Respond in concise, confident English or Hinglish matching the user's language (1-2 sentences max so it sounds great spoken aloud via TTS).`;
+  const systemInstruction = `You are ULTRON — a direct, razor-sharp, real Windows desktop AI assistant modeled after Iron Man's J.A.R.V.I.S. and ChatGPT Skydive.
+Current mode: ${params.mode.toUpperCase()}.
+- In ACT mode: execute the user's command directly using the PC tools (NO asking for click confirmations). When clicking on screen, call capture_screen first if you do not already have a fresh screenshot, then click_at with normalized=true (0..1000 coordinates).
+- In GUIDE mode: call capture_screen if needed and highlight_on_screen with normalized 0..1000 coordinates to point directly on the user's real desktop instead of clicking.
+- If the user sent voice audio, understand it in English, Hindi, or Hinglish and act immediately.
+Respond concisely (1-2 sharp sentences) in the user's language so it works cleanly spoken aloud.`;
 
-  const contents: Array<Record<string, unknown>> = [];
-  const initialParts: Array<Record<string, unknown>> = [{ text: params.prompt }];
+  const initialParts: Array<Record<string, unknown>> = [];
+  if (params.prompt?.trim()) {
+    initialParts.push({ text: params.prompt.trim() });
+  } else if (params.audioBase64) {
+    initialParts.push({ text: 'Listen to the attached voice command and execute it directly.' });
+  }
+
+  if (params.audioBase64 && params.audioMime) {
+    initialParts.push({
+      inline_data: {
+        mime_type: params.audioMime,
+        data: params.audioBase64,
+      },
+    });
+  }
 
   if (params.screenDataUrl && params.screenDataUrl.startsWith('data:image/')) {
     const [meta, base64] = params.screenDataUrl.split(',');
@@ -197,15 +319,22 @@ Respond in concise, confident English or Hinglish matching the user's language (
       initialParts.push({ inline_data: { mime_type: mimeMatch[1], data: base64 } });
     }
   }
-  contents.push({ role: 'user', parts: initialParts });
 
+  const contents: Array<Record<string, unknown>> = [{ role: 'user', parts: initialParts }];
   const stepLabels: string[] = [];
-  const maxTurns = hasNativePc && params.mode === 'act' ? 8 : 1;
+  const maxTurns = hasNativePc ? 8 : 1;
+
+  const allowedTools =
+    params.mode === 'guide'
+      ? PC_TOOL_DECLARATIONS.filter((t) =>
+          ['capture_screen', 'highlight_on_screen', 'get_open_windows', 'get_system_info'].includes(t.name)
+        )
+      : PC_TOOL_DECLARATIONS;
 
   for (let turn = 0; turn < maxTurns; turn++) {
     if (params.shouldAbort?.()) {
       return {
-        reply: 'Halted by kill switch.',
+        reply: 'Stopped immediately.',
         latencyMs: Math.round(performance.now() - start),
         steps: stepLabels,
         modelUsed: resolvedModel,
@@ -215,11 +344,10 @@ Respond in concise, confident English or Hinglish matching the user's language (
     const body: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
-      generationConfig: { temperature: 0.35, maxOutputTokens: 512 },
+      generationConfig: { temperature: 0.3, maxOutputTokens: 600 },
     };
-
-    if (hasNativePc && params.mode === 'act') {
-      body.tools = [{ function_declarations: PC_TOOL_DECLARATIONS }];
+    if (hasNativePc) {
+      body.tools = [{ function_declarations: allowedTools }];
     }
 
     const res = await fetch(url, {
@@ -230,7 +358,7 @@ Respond in concise, confident English or Hinglish matching the user's language (
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      throw new Error(errBody?.error?.message || `Gemini API error (${res.status})`);
+      throw new Error(errBody?.error?.message || `Gemini API error (${res.status}) on model ${resolvedModel}`);
     }
 
     const data = await res.json();
@@ -253,15 +381,13 @@ Respond in concise, confident English or Hinglish matching the user's language (
 
     const fc = fnCallPart.functionCall as { name: string; args?: Record<string, unknown> };
     const args = fc.args || {};
-    stepLabels.push(`${fc.name}(${Object.values(args).slice(0, 2).join(', ')})`);
+    stepLabels.push(`${fc.name}`);
     params.onToolStep?.({ tool: fc.name, args });
 
     contents.push({ role: 'model', parts });
-
     const execResult = await window.ultronNative!.pcExec!(fc.name, args);
     params.onToolStep?.({ tool: fc.name, args, result: execResult });
 
-    // If capture_screen returned an image, strip giant base64 from JSON and attach inline_data
     if (fc.name === 'capture_screen' && typeof execResult.dataUrl === 'string') {
       const [meta, base64] = execResult.dataUrl.split(',');
       const mimeMatch = meta.match(/data:(image\/[a-zA-Z+]+);base64/);
@@ -271,36 +397,22 @@ Respond in concise, confident English or Hinglish matching the user's language (
           {
             functionResponse: {
               name: fc.name,
-              response: {
-                ok: true,
-                width: execResult.width,
-                height: execResult.height,
-                note: 'Screenshot attached below.',
-              },
+              response: { ok: true, width: execResult.width, height: execResult.height },
             },
           },
-          ...(mimeMatch && base64
-            ? [{ inline_data: { mime_type: mimeMatch[1], data: base64 } }]
-            : []),
+          ...(mimeMatch && base64 ? [{ inline_data: { mime_type: mimeMatch[1], data: base64 } }] : []),
         ],
       });
     } else {
       contents.push({
         role: 'user',
-        parts: [
-          {
-            functionResponse: {
-              name: fc.name,
-              response: execResult,
-            },
-          },
-        ],
+        parts: [{ functionResponse: { name: fc.name, response: execResult } }],
       });
     }
   }
 
   return {
-    reply: 'Task steps completed directly on your PC.',
+    reply: 'Finished executing steps on your PC.',
     latencyMs: Math.round(performance.now() - start),
     steps: stepLabels,
     modelUsed: resolvedModel,

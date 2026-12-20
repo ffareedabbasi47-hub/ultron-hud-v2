@@ -1,11 +1,28 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle2, Circle, Code2, Terminal, Globe, MonitorPlay, Play, Volume2, Mic } from 'lucide-react';
-import type { ActionStep, AvatarMode, ChatMessage, ControlMode, CoreState, ThemePreset } from '../types/ultron';
+import {
+  CheckCircle2,
+  Circle,
+  AlertCircle,
+  MonitorPlay,
+  Cpu,
+  HardDrive,
+  AppWindow,
+  Crosshair,
+  ExternalLink,
+} from 'lucide-react';
+import type {
+  ActionStep,
+  AvatarMode,
+  ChatMessage,
+  ControlMode,
+  CoreState,
+  SystemTelemetry,
+  ThemePreset,
+} from '../types/ultron';
 import { ArcCore } from './ArcCore';
 import { HumanoidCore } from './HumanoidCore';
 import { Waveform } from './Waveform';
-import { VoiceConfirmBar } from './VoiceConfirmBar';
 import { MagneticButton } from './MagneticButton';
 import { sfx } from '../lib/sfx';
 
@@ -22,20 +39,21 @@ interface CommandCenterProps {
   messages: ChatMessage[];
   steps: ActionStep[];
   screenPreview: string | null;
-  voiceConfirmPrompt: string | null;
-  heardTranscript: string;
-  onResolveVoiceConfirm: (decision: 'confirm' | 'cancel') => void;
-  onTriggerVoiceAskDemo: () => void;
+  telemetry: SystemTelemetry | null;
+  apiConnected: boolean;
+  activeModel: string;
+  onQuickPrompt: (prompt: string) => void;
   onLaunchSkydive: () => void;
   onCaptureFrame: () => void;
+  onOpenSettings: () => void;
 }
 
 const STATE_LABEL: Record<CoreState, string> = {
-  idle: 'STANDBY • READY',
-  listening: 'VOICE LINK • LISTENING',
-  watching: 'OPTICAL • WATCHING',
-  executing: 'AUTONOMOUS • EXECUTING',
-  approval: 'VOICE CONFIRM • LISTENING',
+  idle: 'STANDBY',
+  listening: 'RECORDING VOICE',
+  watching: 'INSPECTING SCREEN',
+  executing: 'EXECUTING ON PC',
+  approval: 'AWAITING INPUT',
 };
 
 export const CommandCenter: React.FC<CommandCenterProps> = ({
@@ -51,18 +69,18 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
   messages,
   steps,
   screenPreview,
-  voiceConfirmPrompt,
-  heardTranscript,
-  onResolveVoiceConfirm,
-  onTriggerVoiceAskDemo,
+  telemetry,
+  apiConnected,
+  activeModel,
+  onQuickPrompt,
   onLaunchSkydive,
   onCaptureFrame,
+  onOpenSettings,
 }) => {
   return (
     <div className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-5 pt-3 pb-1">
-      {/* Top Row: ORB | HUMANOID Switch + Voice ID Telemetry */}
-      <div className="flex items-center justify-center gap-3 flex-wrap z-10">
-        {/* Switchable Look Pill (inspired by OpenUltron) */}
+      {/* Top Row: Avatar Toggle + REAL State & Model Status */}
+      <div className="flex items-center justify-center gap-2.5 flex-wrap z-10">
         <div className="inline-flex items-center p-0.5 rounded-full bg-white/[0.04] border border-white/12">
           {(['orb', 'humanoid'] as AvatarMode[]).map((m) => {
             const active = avatarMode === m;
@@ -84,93 +102,119 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                     className="absolute inset-0 rounded-full border border-[rgba(var(--ultron-accent-rgb),0.55)] bg-[rgba(var(--ultron-accent-rgb),0.16)]"
                   />
                 )}
-                <span className="relative z-10">{m}</span>
+                <span className="relative z-10">{m === 'humanoid' ? 'NEURAL MASK' : 'ARC ORB'}</span>
               </button>
             );
           })}
         </div>
 
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[rgba(var(--ultron-accent-rgb),0.34)] bg-[rgba(var(--ultron-accent-rgb),0.09)] font-mono text-[10px] tracking-wider text-[rgb(var(--ultron-accent-rgb))]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--ultron-accent-rgb))] shadow-[0_0_8px_rgba(var(--ultron-accent-rgb),0.9)]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--ultron-accent-rgb))]" />
           {STATE_LABEL[coreState]}
         </span>
 
-        <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/10 bg-white/[0.03] font-mono text-[10px] tracking-wider text-[#98A4B3]">
-          <Mic className="w-3 h-3 text-[rgb(var(--ultron-cyan-rgb))]" />
-          WAKE: HEY ULTRON
-        </span>
+        <button
+          onClick={onOpenSettings}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/10 bg-white/[0.03] hover:bg-white/[0.07] font-mono text-[10px] text-[#98A4B3] cursor-pointer transition-colors"
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${apiConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+          {apiConnected ? activeModel : 'SET GEMINI API KEY'}
+        </button>
       </div>
 
       {/* Main 3-Column Spatial HUD */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[276px_1fr_276px] gap-4 items-center my-2">
-        {/* LEFT PANEL — LIVE INTENT */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[288px_1fr_288px] gap-4 items-center my-2">
+        {/* LEFT PANEL — REAL SESSION & OPEN WINDOWS */}
         <motion.aside
-          initial={{ opacity: 0, x: -16 }}
+          initial={{ opacity: 0, x: -14 }}
           animate={{ opacity: 1, x: 0 }}
-          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-          className="glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[445px] overflow-hidden"
+          className="glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[455px] overflow-hidden"
         >
           <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-white/[0.06]">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-[rgb(var(--ultron-accent-rgb))] shadow-[0_0_8px_rgba(var(--ultron-accent-rgb),0.8)]" />
-              <span className="font-mono text-[10.5px] tracking-[0.16em] text-[#D7DFE8] uppercase">
-                Live Intent
-              </span>
-            </div>
-            <span className="font-mono text-[9.5px] text-[#6B7785]">{mode.toUpperCase()}</span>
+            <span className="font-mono text-[10.5px] tracking-[0.16em] text-[#D7DFE8] uppercase">
+              Session
+            </span>
+            <span className="font-mono text-[9.5px] text-[#7F8B99]">{mode.toUpperCase()}</span>
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-2.5">
-            <AnimatePresence initial={false}>
-              {messages.map((m) => (
-                <motion.div
-                  key={m.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.2 }}
-                  className={`rounded-xl p-2.5 text-[12px] leading-relaxed border ${
-                    m.role === 'user'
-                      ? 'bg-white/[0.05] border-white/10 text-[#F4F6F9]'
-                      : 'bg-[rgba(var(--ultron-accent-rgb),0.06)] border-[rgba(var(--ultron-accent-rgb),0.22)] text-[#E2E8F0]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-mono text-[9.5px] tracking-wider uppercase text-[#7F8B99]">
-                      {m.role === 'user' ? 'You' : 'ULTRON'}
-                    </span>
-                    <span className="font-mono text-[9.5px] text-[#6B7785] tabular-nums">{m.timestamp}</span>
-                  </div>
-                  <p>{m.text}</p>
-                </motion.div>
-              ))}
-            </AnimatePresence>
+            {messages.length === 0 ? (
+              <div className="space-y-2 pt-1">
+                <p className="text-[11.5px] text-[#7F8B99] leading-relaxed">
+                  Ready for live commands. Hold mic or type below — or try a real action:
+                </p>
+                {[
+                  "What's on my screen right now?",
+                  'Get system info and CPU usage',
+                  'Open Chrome',
+                  'List files on my Desktop',
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    onClick={() => onQuickPrompt(prompt)}
+                    className="w-full text-left px-2.5 py-2 rounded-xl border border-white/[0.07] bg-white/[0.025] hover:border-[rgba(var(--ultron-accent-rgb),0.45)] hover:bg-white/[0.05] text-[11.5px] text-[#CBD5E1] cursor-pointer transition-colors"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <AnimatePresence initial={false}>
+                {messages.map((m) => (
+                  <motion.div
+                    key={m.id}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className={`rounded-xl p-2.5 text-[12px] leading-relaxed border ${
+                      m.role === 'user'
+                        ? 'bg-white/[0.055] border-white/10 text-[#F4F6F9]'
+                        : 'bg-[rgba(var(--ultron-accent-rgb),0.06)] border-[rgba(var(--ultron-accent-rgb),0.22)] text-[#E2E8F0]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-mono text-[9px] tracking-wider uppercase text-[#7F8B99]">
+                        {m.role === 'user' ? 'You' : 'ULTRON'}
+                      </span>
+                      <span className="font-mono text-[9px] text-[#6B7785] tabular-nums">{m.timestamp}</span>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap my-3">
-            {[
-              { label: 'VS Code', icon: Code2, color: 'text-[#60A5FA]' },
-              { label: 'Terminal', icon: Terminal, color: 'text-[#CBD5E1]' },
-              { label: 'Chrome', icon: Globe, color: 'text-[rgb(var(--ultron-accent-rgb))]' },
-            ].map((chip) => {
-              const Icon = chip.icon;
-              return (
-                <span
-                  key={chip.label}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[10.5px] text-[#C8D1DC]"
-                >
-                  <Icon className={`w-3 h-3 ${chip.color}`} />
-                  {chip.label}
+          {/* REAL Active Open Windows (no fake VS Code/Chrome chips!) */}
+          <div className="pt-2.5 mt-2 border-t border-white/[0.06]">
+            <p className="font-mono text-[9px] tracking-[0.14em] text-[#6B7785] uppercase mb-1.5 flex items-center gap-1.5">
+              <AppWindow className="w-3 h-3" />
+              Active Windows {telemetry?.windows?.length ? `(${telemetry.windows.length})` : ''}
+            </p>
+            <div className="flex items-center gap-1.5 flex-wrap max-h-[52px] overflow-hidden">
+              {telemetry?.windows?.length ? (
+                telemetry.windows.slice(0, 6).map((w) => (
+                  <span
+                    key={`${w.name}-${w.title}`}
+                    title={w.title}
+                    className="px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.08] font-mono text-[9.5px] text-[#CBD5E1] truncate max-w-[120px]"
+                  >
+                    {w.name}
+                  </span>
+                ))
+              ) : (
+                <span className="font-mono text-[9.5px] text-[#5B6775]">
+                  {window.ultronNative?.isDesktop ? 'Scanning open apps…' : 'Desktop app required for live window list'}
                 </span>
-              );
-            })}
+              )}
+            </div>
           </div>
 
-          <div className="pt-2 border-t border-white/[0.06]">
-            <Waveform bars={28} state={speaking || isListening ? 'listening' : coreState} audioLevel={audioLevel} height={34} />
+          <div className="pt-2 mt-2 border-t border-white/[0.06]">
+            <Waveform bars={28} state={speaking || isListening ? 'listening' : coreState} audioLevel={audioLevel} height={30} />
           </div>
         </motion.aside>
 
-        {/* CENTER — SWITCHABLE HOLOGRAPHIC HUMANOID OR ARC ORB */}
+        {/* CENTER — CINEMATIC NEURAL MASK OR ARC ORB + REAL TELEMETRY */}
         <div className="relative flex flex-col items-center justify-center min-h-[300px]">
           <button
             type="button"
@@ -178,22 +222,22 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
               sfx.tick();
               onCycleState();
             }}
-            title="Move mouse to tilt • Click to cycle AI state"
+            title="Move mouse to tilt • Click to cycle visual state"
             className="relative group cursor-pointer focus:outline-none"
           >
             <AnimatePresence mode="wait">
               {avatarMode === 'humanoid' ? (
                 <motion.div
                   key="humanoid"
-                  initial={{ opacity: 0, scale: 0.92 }}
+                  initial={{ opacity: 0, scale: 0.94 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.94 }}
-                  transition={{ duration: 0.28 }}
+                  transition={{ duration: 0.25 }}
                 >
                   <HumanoidCore
                     state={coreState}
                     theme={theme}
-                    size={356}
+                    size={330}
                     audioLevel={audioLevel}
                     speaking={speaking}
                     interactive
@@ -202,162 +246,139 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
               ) : (
                 <motion.div
                   key="orb"
-                  initial={{ opacity: 0, scale: 0.92 }}
+                  initial={{ opacity: 0, scale: 0.94 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.94 }}
-                  transition={{ duration: 0.28 }}
+                  transition={{ duration: 0.25 }}
                 >
-                  <ArcCore
-                    state={coreState}
-                    theme={theme}
-                    size={344}
-                    audioLevel={audioLevel}
-                    interactive
-                  />
+                  <ArcCore state={coreState} theme={theme} size={324} audioLevel={audioLevel} interactive />
                 </motion.div>
               )}
             </AnimatePresence>
-            <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity font-mono text-[9.5px] tracking-[0.16em] text-[#94A3B8] whitespace-nowrap">
-              {avatarMode === 'humanoid' ? 'MOVE MOUSE TO TILT • CLICK TO CYCLE STATE' : 'CLICK CORE TO CYCLE STATE'}
-            </span>
           </button>
 
-          {/* Compact Action Triggers (for testing demos smoothly) */}
-          <div className="mt-2 flex items-center gap-2.5 flex-wrap justify-center">
-            <MagneticButton variant="primary" size="sm" onClick={onTriggerVoiceAskDemo}>
-              <Volume2 className="w-3.5 h-3.5" />
-              Test Voice Confirm
+          {/* REAL Live Hardware Telemetry Strip */}
+          <div className="mt-1 flex items-center gap-3 font-mono text-[10px] text-[#8B97A5] flex-wrap justify-center">
+            {telemetry ? (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <Cpu className="w-3 h-3 text-[rgb(var(--ultron-cyan-rgb))]" />
+                  CPU {telemetry.sys.cpuPercent}%
+                </span>
+                <span className="text-white/15">|</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <HardDrive className="w-3 h-3 text-[rgb(var(--ultron-accent-rgb))]" />
+                  RAM {telemetry.sys.usedMemGB}/{telemetry.sys.totalMemGB} GB
+                </span>
+                <span className="text-white/15">|</span>
+                <span>
+                  {telemetry.display.width}×{telemetry.display.height}
+                </span>
+              </>
+            ) : (
+              <span>{window.ultronNative?.isDesktop ? 'Reading live hardware…' : 'Open ULTRON.exe for live PC telemetry'}</span>
+            )}
+          </div>
+
+          <div className="mt-3 flex items-center gap-2.5 flex-wrap justify-center">
+            <MagneticButton variant="primary" size="sm" onClick={onLaunchSkydive}>
+              <Crosshair className="w-3.5 h-3.5" />
+              Open Real Skydive
             </MagneticButton>
-            <MagneticButton variant="glass" size="sm" onClick={onLaunchSkydive}>
-              <Play className="w-3 h-3 fill-current" />
-              Skydive Overlay
-            </MagneticButton>
+            {!apiConnected && (
+              <MagneticButton variant="glass" size="sm" onClick={onOpenSettings}>
+                <ExternalLink className="w-3 h-3" />
+                Connect Gemini Key
+              </MagneticButton>
+            )}
           </div>
         </div>
 
-        {/* RIGHT PANEL — PILOT STATUS & DESKTOP FEED */}
+        {/* RIGHT PANEL — REAL TOOL EXECUTION LOG & LIVE SCREEN FEED */}
         <motion.aside
-          initial={{ opacity: 0, x: 16 }}
+          initial={{ opacity: 0, x: 14 }}
           animate={{ opacity: 1, x: 0 }}
-          transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-          className="glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[445px] overflow-hidden"
+          className="glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[455px] overflow-hidden"
         >
           <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-white/[0.06]">
             <span className="font-mono text-[10.5px] tracking-[0.16em] text-[#D7DFE8] uppercase">
-              Pilot Status
+              Execution Log
             </span>
             <span className="font-mono text-[10px] text-[rgb(var(--ultron-cyan-rgb))]">
               {steps.filter((s) => s.status === 'done').length}/{steps.length}
             </span>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
-            {steps.map((step, idx) => (
-              <div key={step.id} className="relative flex gap-3">
-                {idx < steps.length - 1 && (
-                  <span
-                    className="absolute left-[8.5px] top-5 bottom-[-14px] w-px"
-                    style={{
-                      background:
-                        step.status === 'done'
-                          ? 'rgba(var(--ultron-cyan-rgb), 0.35)'
-                          : 'rgba(255,255,255,0.08)',
-                    }}
-                  />
-                )}
-                <div className="relative z-10 mt-0.5 shrink-0">
-                  {step.status === 'done' ? (
-                    <CheckCircle2 className="w-[18px] h-[18px] text-[#34D399]" />
-                  ) : step.status === 'active' ? (
-                    <span className="relative flex w-[18px] h-[18px] items-center justify-center">
-                      <span
-                        className="absolute inset-0 rounded-full border-2 border-t-[rgb(var(--ultron-accent-rgb))] border-white/15 animate-spin"
-                        style={{ animationDuration: '1.8s' }}
-                      />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--ultron-accent-rgb))]" />
-                    </span>
-                  ) : (
-                    <Circle className="w-[18px] h-[18px] text-[#475569]" />
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1">
+            {steps.length === 0 ? (
+              <p className="text-[11.5px] text-[#6B7785] pt-1 leading-relaxed">
+                Every real action Gemini executes on your Windows PC (`open_app`, `run_command`, `click_at`, `capture_screen`, etc.) will appear here live.
+              </p>
+            ) : (
+              steps.map((step, idx) => (
+                <div key={step.id} className="relative flex gap-2.5">
+                  {idx < steps.length - 1 && (
+                    <span className="absolute left-[8.5px] top-5 bottom-[-10px] w-px bg-white/10" />
                   )}
+                  <div className="relative z-10 mt-0.5 shrink-0">
+                    {step.status === 'done' ? (
+                      <CheckCircle2 className="w-[17px] h-[17px] text-emerald-400" />
+                    ) : step.status === 'blocked' ? (
+                      <AlertCircle className="w-[17px] h-[17px] text-rose-400" />
+                    ) : step.status === 'active' ? (
+                      <span className="relative flex w-[17px] h-[17px] items-center justify-center">
+                        <span
+                          className="absolute inset-0 rounded-full border-2 border-t-[rgb(var(--ultron-accent-rgb))] border-white/15 animate-spin"
+                          style={{ animationDuration: '1.6s' }}
+                        />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[rgb(var(--ultron-accent-rgb))]" />
+                      </span>
+                    ) : (
+                      <Circle className="w-[17px] h-[17px] text-[#475569]" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-medium text-[#E2E8F0] leading-tight truncate">{step.label}</p>
+                    <p className="text-[10px] text-[#7F8B99] mt-0.5 font-mono break-words">{step.detail}</p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p
-                    className={`text-[12.5px] font-medium leading-tight ${
-                      step.status === 'active'
-                        ? 'text-[#F4F6F9]'
-                        : step.status === 'done'
-                        ? 'text-[#CBD5E1]'
-                        : 'text-[#7F8B99]'
-                    }`}
-                  >
-                    {step.label}
-                  </p>
-                  <p className="text-[10.5px] text-[#6B7785] mt-0.5 font-mono truncate">
-                    {step.detail}
-                  </p>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
 
+          {/* REAL Live Desktop Feed (no fake CSS windows!) */}
           <div className="mt-3 pt-3 border-t border-white/[0.06]">
             <button
               onClick={() => {
                 sfx.tick();
                 onCaptureFrame();
               }}
-              className="group relative w-full h-[90px] rounded-xl overflow-hidden border border-white/10 bg-[#0A0E14] cursor-pointer text-left hover:border-[rgba(var(--ultron-cyan-rgb),0.45)] transition-colors"
+              className="group relative w-full h-[100px] rounded-xl overflow-hidden border border-white/10 bg-[#05070B] cursor-pointer hover:border-[rgba(var(--ultron-cyan-rgb),0.48)] transition-colors flex items-center justify-center"
             >
               {screenPreview ? (
                 <img
                   src={screenPreview}
-                  alt="Live desktop frame"
-                  className="w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-opacity"
+                  alt="Real desktop feed"
+                  className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
                 />
               ) : (
-                <div className="w-full h-full grid grid-cols-2 gap-1.5 p-2 opacity-75">
-                  <div className="rounded bg-[#111722] border border-white/10 p-1.5 flex flex-col gap-1">
-                    <span className="w-10 h-1 rounded bg-[rgba(var(--ultron-cyan-rgb),0.55)]" />
-                    <span className="w-14 h-1 rounded bg-white/15" />
-                    <span className="w-12 h-1 rounded bg-white/10" />
-                    <span className="w-16 h-1 rounded bg-[rgba(var(--ultron-accent-rgb),0.4)]" />
-                  </div>
-                  <div className="rounded bg-[#111722] border border-white/10 p-1.5 relative flex flex-col justify-between">
-                    <span className="w-12 h-1 rounded bg-white/20" />
-                    <div className="self-end px-1.5 py-0.5 rounded text-[7px] font-mono bg-[rgba(var(--ultron-accent-rgb),0.3)] border border-[rgba(var(--ultron-accent-rgb),0.6)] text-[#FFE3A6]">
-                      LIVE
-                    </div>
-                  </div>
+                <div className="text-center px-3">
+                  <MonitorPlay className="w-5 h-5 mx-auto text-[#64748B] mb-1" />
+                  <p className="font-mono text-[9.5px] text-[#7F8B99]">Click to capture live screen</p>
                 </div>
               )}
               <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-center justify-between">
-                <span className="font-mono text-[9.5px] tracking-[0.14em] text-[#D7DFE8] flex items-center gap-1.5">
-                  <MonitorPlay className="w-3 h-3 text-[rgb(var(--ultron-cyan-rgb))]" />
-                  DESKTOP FEED
+                <span className="font-mono text-[9px] tracking-[0.14em] text-[#E2E8F0]">
+                  REAL SCREEN FEED
                 </span>
                 <span className="font-mono text-[9px] text-[rgb(var(--ultron-accent-rgb))]">
-                  {screenPreview ? 'REFRESH' : 'WATCH'}
+                  {screenPreview ? 'REFRESH' : 'CAPTURE'}
                 </span>
               </div>
             </button>
           </div>
         </motion.aside>
       </div>
-
-      {/* Zero-Click Voice Confirmation Strip (pops ONLY when ULTRON asks out loud) */}
-      <AnimatePresence>
-        {voiceConfirmPrompt && (
-          <div className="px-2 pb-1 z-20">
-            <VoiceConfirmBar
-              promptText={voiceConfirmPrompt}
-              heardText={heardTranscript}
-              speaking={speaking}
-              listening={isListening}
-              onSimulateSpoken={onResolveVoiceConfirm}
-            />
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 };

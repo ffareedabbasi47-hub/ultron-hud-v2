@@ -4,6 +4,7 @@ const fs = require('fs');
 const pc = require('./pcControl.cjs');
 
 let mainWindow = null;
+let overlayWindow = null;
 let savedBounds = null;
 
 // Prevent silent Windows GPU/driver hangs so ULTRON always opens fast and reliably
@@ -24,11 +25,10 @@ process.on('uncaughtException', (err) => {
   try {
     dialog.showErrorBox('ULTRON Startup Error', String(err && err.message ? err.message : err));
   } catch {
-    // ignore dialog failure
+    // ignore
   }
 });
 
-// Single-instance lock so double-clicking always focuses the running window
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -67,10 +67,68 @@ function writeVault(data) {
   }
 }
 
+function ensureOverlayWindow() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
+  const d = screen.getPrimaryDisplay();
+  overlayWindow = new BrowserWindow({
+    x: d.bounds.x,
+    y: d.bounds.y,
+    width: d.bounds.width,
+    height: d.bounds.height,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'overlayPreload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+
+  const overlayPath = path.join(__dirname, '..', 'dist', 'overlay.html');
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) overlayWindow.loadURL(`${devUrl}/overlay.html`);
+  else if (fs.existsSync(overlayPath)) overlayWindow.loadFile(overlayPath);
+  else overlayWindow.loadFile(path.join(__dirname, '..', 'public', 'overlay.html'));
+
+  overlayWindow.on('closed', () => {
+    overlayWindow = null;
+  });
+  return overlayWindow;
+}
+
+function sendOverlay(data) {
+  const win = ensureOverlayWindow();
+  if (!win || win.isDestroyed()) return;
+  if (data.active) {
+    win.showInactive();
+  }
+  const send = () => {
+    if (!win.isDestroyed()) win.webContents.send('ultron:overlay-data', data);
+  };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  else send();
+  if (!data.active) {
+    setTimeout(() => {
+      if (win && !win.isDestroyed()) win.hide();
+    }, 280);
+  }
+}
+
 function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
-  const winW = Math.min(1360, Math.max(1024, width - 80));
-  const winH = Math.min(820, Math.max(660, height - 80));
+  const winW = Math.min(1380, Math.max(1024, width - 72));
+  const winH = Math.min(840, Math.max(660, height - 72));
 
   mainWindow = new BrowserWindow({
     title: 'ULTRON',
@@ -92,7 +150,6 @@ function createWindow() {
     },
   });
 
-  // Guarantee window is always shown cleanly even if ready-to-show is delayed
   let shown = false;
   const showNow = (reason) => {
     if (shown || !mainWindow || mainWindow.isDestroyed()) return;
@@ -106,71 +163,58 @@ function createWindow() {
   setTimeout(() => showNow('timeout-fallback'), 1800);
 
   mainWindow.webContents.on('did-finish-load', () => {
-    logLine(`did-finish-load URL=${mainWindow.webContents.getURL()} TITLE=${mainWindow.getTitle()}`);
+    logLine(`did-finish-load TITLE=${mainWindow.getTitle()}`);
   });
-
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
     logLine(`did-fail-load code=${code} desc=${desc} url=${url}`);
     dialog.showErrorBox('ULTRON Load Error', `Failed to load UI (${code}): ${desc}`);
   });
-
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
     logLine(`render-process-gone reason=${details.reason} exitCode=${details.exitCode}`);
   });
-
   mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
-    if (level >= 2) {
-      logLine(`console[L${level}] ${message} (${sourceId}:${line})`);
-    }
+    if (level >= 2) logLine(`console[L${level}] ${message} (${sourceId}:${line})`);
   });
 
-  // Handle Escape cleanly ONLY when ULTRON is focused (never hijacks other Windows apps)
   mainWindow.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape') {
+      sendOverlay({ active: false });
       mainWindow.webContents.send('ultron:hotkey', 'kill');
     }
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  if (devUrl) {
-    logLine(`Loading devUrl=${devUrl}`);
-    mainWindow.loadURL(devUrl);
-  } else {
-    const htmlPath = path.join(__dirname, '..', 'dist', 'index.html');
-    logLine(`Loading htmlPath=${htmlPath} exists=${fs.existsSync(htmlPath)}`);
-    mainWindow.loadFile(htmlPath);
-  }
+  if (devUrl) mainWindow.loadURL(devUrl);
+  else mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 
   mainWindow.on('closed', () => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
     mainWindow = null;
   });
 }
 
 function registerShortcuts() {
   try {
-    const ok1 = globalShortcut.register('Alt+Space', () => {
+    globalShortcut.register('Alt+Shift+U', () => {
       if (!mainWindow) return;
-      if (mainWindow.isVisible() && mainWindow.isFocused()) {
-        mainWindow.hide();
-      } else {
+      if (mainWindow.isVisible() && mainWindow.isFocused()) mainWindow.hide();
+      else {
         mainWindow.show();
         mainWindow.focus();
         mainWindow.webContents.send('ultron:hotkey', 'summon');
       }
     });
-    const ok2 = globalShortcut.register('Alt+Shift+X', () => {
-      if (mainWindow) {
-        mainWindow.webContents.send('ultron:hotkey', 'kill');
-      }
+    globalShortcut.register('Alt+Shift+X', () => {
+      sendOverlay({ active: false });
+      if (mainWindow) mainWindow.webContents.send('ultron:hotkey', 'kill');
     });
-    logLine(`Shortcuts registered: Alt+Space=${ok1} Alt+Shift+X=${ok2}`);
   } catch (err) {
-    logLine(`Shortcut register warning: ${err.message}`);
+    logLine(`Shortcut warning: ${err.message}`);
   }
 }
 
-// Window Controls
-ipcMain.handle('ultron:window-control', (_event, action) => {
+// Window controls
+ipcMain.handle('ultron:window-control', (_e, action) => {
   if (!mainWindow) return false;
   if (action === 'minimize') mainWindow.minimize();
   else if (action === 'maximize') {
@@ -180,33 +224,39 @@ ipcMain.handle('ultron:window-control', (_event, action) => {
   return true;
 });
 
-ipcMain.handle('ultron:set-mini-mode', (_event, mini) => {
+ipcMain.handle('ultron:set-mini-mode', (_e, mini) => {
   if (!mainWindow) return false;
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   if (mini) {
     savedBounds = mainWindow.getBounds();
     mainWindow.setAlwaysOnTop(true, 'floating');
-    mainWindow.setSize(360, 118, true);
-    mainWindow.setPosition(width - 384, height - 140, true);
+    mainWindow.setSize(368, 120, true);
+    mainWindow.setPosition(width - 388, height - 142, true);
   } else {
     mainWindow.setAlwaysOnTop(false);
     if (savedBounds) mainWindow.setBounds(savedBounds, true);
     else {
-      mainWindow.setSize(Math.min(1360, width - 80), Math.min(820, height - 80), true);
+      mainWindow.setSize(Math.min(1380, width - 72), Math.min(840, height - 72), true);
       mainWindow.center();
     }
   }
   return true;
 });
 
-ipcMain.handle('ultron:set-always-on-top', (_event, onTop) => {
+ipcMain.handle('ultron:set-always-on-top', (_e, onTop) => {
   if (!mainWindow) return false;
   mainWindow.setAlwaysOnTop(Boolean(onTop), 'floating');
   return true;
 });
 
+// Real click-through Desktop Overlay IPC
+ipcMain.handle('ultron:overlay-update', (_e, payload) => {
+  sendOverlay(payload || { active: false });
+  return true;
+});
+
 // Encrypted Local Gemini Key Vault
-ipcMain.handle('ultron:vault-save-key', (_event, apiKey) => {
+ipcMain.handle('ultron:vault-save-key', (_e, apiKey) => {
   const vault = readVault();
   if (!apiKey) {
     delete vault.geminiKey;
@@ -237,16 +287,25 @@ ipcMain.handle('ultron:vault-load-key', () => {
   }
 });
 
-// Screen Capture & Display Info
-ipcMain.handle('ultron:capture-screen', async () => {
+// Live Screen Capture (hide mainWindow briefly only when requested for clean full-desktop sight)
+ipcMain.handle('ultron:capture-screen', async (_e, opts) => {
   try {
+    const shouldHide = Boolean(opts && opts.hideSelf && mainWindow && mainWindow.isVisible());
+    if (shouldHide) {
+      mainWindow.setOpacity(0);
+      await new Promise((r) => setTimeout(r, 90));
+    }
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
       thumbnailSize: { width: 1280, height: 720 },
     });
+    if (shouldHide && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setOpacity(1);
+    }
     if (!sources.length) return null;
-    return sources[0].thumbnail.toDataURL();
+    return sources[0].thumbnail.toDataURL('image/jpeg', 0.8);
   } catch {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setOpacity(1);
     return null;
   }
 });
@@ -256,24 +315,72 @@ ipcMain.handle('ultron:get-display-size', () => {
   return { width: d.size.width, height: d.size.height, scaleFactor: d.scaleFactor };
 });
 
+ipcMain.handle('ultron:get-telemetry', async () => {
+  const sys = pc.getSystemInfo();
+  const windows = await pc.getOpenWindows();
+  const d = screen.getPrimaryDisplay();
+  return { sys, windows, display: { width: d.size.width, height: d.size.height } };
+});
+
 // Full Local Windows PC Pilot Automation Bridge (direct execution)
-ipcMain.handle('ultron:pc-exec', async (_event, payload) => {
+ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
   const { tool, args = {} } = payload || {};
+  const d = screen.getPrimaryDisplay();
   switch (tool) {
     case 'capture_screen': {
+      const wasVisible = mainWindow && mainWindow.isVisible();
+      if (wasVisible) {
+        mainWindow.setOpacity(0);
+        await new Promise((r) => setTimeout(r, 90));
+      }
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width: 1280, height: 720 },
       });
-      const d = screen.getPrimaryDisplay();
+      if (wasVisible && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setOpacity(1);
+      }
       return sources.length
-        ? { ok: true, dataUrl: sources[0].thumbnail.toDataURL(), width: d.size.width, height: d.size.height }
+        ? {
+            ok: true,
+            dataUrl: sources[0].thumbnail.toDataURL('image/jpeg', 0.82),
+            width: d.size.width,
+            height: d.size.height,
+          }
         : { ok: false, error: 'No screen source found' };
     }
-    case 'move_mouse':
-      return pc.moveMouse(args.x, args.y);
-    case 'click_at':
-      return pc.clickAt(args.x, args.y, args.button || 'left', Boolean(args.double));
+    case 'highlight_on_screen': {
+      const nx = Math.max(0, Math.min(1000, Number(args.x) || 500));
+      const ny = Math.max(0, Math.min(1000, Number(args.y) || 500));
+      const nw = Math.max(40, Math.min(600, Number(args.width) || 120));
+      const nh = Math.max(30, Math.min(300, Number(args.height) || 56));
+      const px = Math.round((nx / 1000) * d.size.width);
+      const py = Math.round((ny / 1000) * d.size.height);
+      sendOverlay({
+        active: true,
+        status: args.label || 'GUIDING LIVE',
+        reticle: { x: px - nw / 2, y: py - nh / 2, w: nw, h: nh, label: args.label || 'Target', sub: args.sub || '' },
+        cursor: { x: px, y: py },
+      });
+      return { ok: true, x: px, y: py };
+    }
+    case 'move_mouse': {
+      const px = Math.round((Number(args.x) || 0) <= 1000 && args.normalized ? (Number(args.x) / 1000) * d.size.width : Number(args.x) || 0);
+      const py = Math.round((Number(args.y) || 0) <= 1000 && args.normalized ? (Number(args.y) / 1000) * d.size.height : Number(args.y) || 0);
+      sendOverlay({ active: true, status: 'MOVING CURSOR', cursor: { x: px, y: py } });
+      return pc.moveMouse(px, py);
+    }
+    case 'click_at': {
+      const px = Math.round(args.normalized ? (Number(args.x) / 1000) * d.size.width : Number(args.x) || 0);
+      const py = Math.round(args.normalized ? (Number(args.y) / 1000) * d.size.height : Number(args.y) || 0);
+      sendOverlay({
+        active: true,
+        status: `CLICKING (${px}, ${py})`,
+        reticle: { x: px - 36, y: py - 24, w: 72, h: 48, label: args.label || 'Click', sub: `${px}, ${py}` },
+        cursor: { x: px, y: py },
+      });
+      return pc.clickAt(px, py, args.button || 'left', Boolean(args.double));
+    }
     case 'scroll':
       return pc.scrollWheel(args.delta);
     case 'type_text':
@@ -292,6 +399,8 @@ ipcMain.handle('ultron:pc-exec', async (_event, payload) => {
       return pc.writeFileText(args.path, args.content);
     case 'get_system_info':
       return pc.getSystemInfo();
+    case 'get_open_windows':
+      return { ok: true, windows: await pc.getOpenWindows() };
     default:
       return { ok: false, error: `Unknown tool: ${tool}` };
   }
@@ -301,7 +410,6 @@ app.whenReady().then(() => {
   logLine(`App ready v${app.getVersion()} electron=${process.versions.electron}`);
   createWindow();
   registerShortcuts();
-
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -312,6 +420,5 @@ app.on('will-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  logLine('All windows closed, quitting.');
   if (process.platform !== 'darwin') app.quit();
 });

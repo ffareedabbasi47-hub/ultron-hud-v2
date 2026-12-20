@@ -18,8 +18,8 @@ import {
   Pin,
   Speech,
 } from 'lucide-react';
-import type { GeminiSettings } from '../types/ultron';
-import { MODEL_OPTIONS } from '../lib/scenarios';
+import type { GeminiSettings, LiveModelInfo } from '../types/ultron';
+import { FALLBACK_MODELS } from '../lib/scenarios';
 import { THEME_LIST } from '../lib/themes';
 import { maskApiKey } from '../lib/keyVault';
 import { MagneticButton } from './MagneticButton';
@@ -33,6 +33,7 @@ interface GeminiSettingsViewProps {
   latencyMs: number;
   statusMessage: string;
   testing: boolean;
+  liveModels: LiveModelInfo[];
   settings: GeminiSettings;
   onSaveKey: (key: string) => void;
   onTestConnection: (key: string) => void;
@@ -84,6 +85,7 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
   latencyMs,
   statusMessage,
   testing,
+  liveModels,
   settings,
   onSaveKey,
   onTestConnection,
@@ -312,16 +314,18 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
                   }}
                   className="w-full appearance-none rounded-xl bg-black/40 border border-white/12 px-3 py-2.5 text-[12.5px] text-[#F4F6F9] focus:outline-none focus:border-[rgba(var(--ultron-accent-rgb),0.55)] cursor-pointer"
                 >
-                  {MODEL_OPTIONS.map((m) => (
+                  {(liveModels.length ? liveModels : FALLBACK_MODELS).map((m) => (
                     <option key={m.id} value={m.id} className="bg-[#0D1117] text-[#F4F6F9]">
-                      {m.label}
+                      {m.displayName} ({m.id})
                     </option>
                   ))}
                 </select>
                 <Cpu className="pointer-events-none w-4 h-4 text-[rgb(var(--ultron-cyan-rgb))] absolute right-3 top-1/2 -translate-y-1/2" />
               </div>
               <p className="text-[10.5px] text-[#7F8B99] mt-2">
-                Direct connection to Google Generative Language API.
+                {liveModels.length
+                  ? `${liveModels.length} live models loaded directly from your Gemini API key.`
+                  : 'Click Test Connection to fetch all active models on your API key.'}
               </p>
             </div>
           </div>
