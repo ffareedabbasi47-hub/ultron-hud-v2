@@ -1,10 +1,46 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, desktopCapturer, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, desktopCapturer, screen, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const pc = require('./pcControl.cjs');
 
 let mainWindow = null;
 let savedBounds = null;
+
+// Prevent silent Windows GPU/driver hangs so ULTRON always opens fast and reliably
+app.disableHardwareAcceleration();
+
+function logLine(msg) {
+  try {
+    const dir = app.getPath('userData');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'ultron.log'), `[${new Date().toISOString()}] ${msg}\n`, 'utf-8');
+  } catch {
+    // ignore logging failure
+  }
+}
+
+process.on('uncaughtException', (err) => {
+  logLine(`UNCAUGHT: ${err && err.stack ? err.stack : err}`);
+  try {
+    dialog.showErrorBox('ULTRON Startup Error', String(err && err.message ? err.message : err));
+  } catch {
+    // ignore dialog failure
+  }
+});
+
+// Single-instance lock so double-clicking always focuses the running window
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+  process.exit(0);
+}
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
 
 function getKeyStorePath() {
   return path.join(app.getPath('userData'), 'ultron.vault.json');
@@ -33,19 +69,21 @@ function writeVault(data) {
 
 function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
-  const winW = Math.min(1360, Math.max(1080, width - 80));
-  const winH = Math.min(820, Math.max(680, height - 80));
+  const winW = Math.min(1360, Math.max(1024, width - 80));
+  const winH = Math.min(820, Math.max(660, height - 80));
 
   mainWindow = new BrowserWindow({
+    title: 'ULTRON',
     width: winW,
     height: winH,
     minWidth: 320,
     minHeight: 100,
     frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
+    transparent: false,
+    backgroundColor: '#07090D',
+    show: false,
+    center: true,
     hasShadow: true,
-    titleBarStyle: 'hidden',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -54,11 +92,53 @@ function createWindow() {
     },
   });
 
+  // Guarantee window is always shown cleanly even if ready-to-show is delayed
+  let shown = false;
+  const showNow = (reason) => {
+    if (shown || !mainWindow || mainWindow.isDestroyed()) return;
+    shown = true;
+    mainWindow.show();
+    mainWindow.focus();
+    logLine(`Window shown (${reason})`);
+  };
+
+  mainWindow.once('ready-to-show', () => showNow('ready-to-show'));
+  setTimeout(() => showNow('timeout-fallback'), 1800);
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    logLine(`did-finish-load URL=${mainWindow.webContents.getURL()} TITLE=${mainWindow.getTitle()}`);
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    logLine(`did-fail-load code=${code} desc=${desc} url=${url}`);
+    dialog.showErrorBox('ULTRON Load Error', `Failed to load UI (${code}): ${desc}`);
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    logLine(`render-process-gone reason=${details.reason} exitCode=${details.exitCode}`);
+  });
+
+  mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    if (level >= 2) {
+      logLine(`console[L${level}] ${message} (${sourceId}:${line})`);
+    }
+  });
+
+  // Handle Escape cleanly ONLY when ULTRON is focused (never hijacks other Windows apps)
+  mainWindow.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      mainWindow.webContents.send('ultron:hotkey', 'kill');
+    }
+  });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
+    logLine(`Loading devUrl=${devUrl}`);
     mainWindow.loadURL(devUrl);
   } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    const htmlPath = path.join(__dirname, '..', 'dist', 'index.html');
+    logLine(`Loading htmlPath=${htmlPath} exists=${fs.existsSync(htmlPath)}`);
+    mainWindow.loadFile(htmlPath);
   }
 
   mainWindow.on('closed', () => {
@@ -67,22 +147,26 @@ function createWindow() {
 }
 
 function registerShortcuts() {
-  globalShortcut.register('Alt+Space', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isVisible() && mainWindow.isFocused()) {
-      mainWindow.hide();
-    } else {
-      mainWindow.show();
-      mainWindow.focus();
-      mainWindow.webContents.send('ultron:hotkey', 'summon');
-    }
-  });
-
-  globalShortcut.register('Escape', () => {
-    if (mainWindow && mainWindow.isFocused()) {
-      mainWindow.webContents.send('ultron:hotkey', 'kill');
-    }
-  });
+  try {
+    const ok1 = globalShortcut.register('Alt+Space', () => {
+      if (!mainWindow) return;
+      if (mainWindow.isVisible() && mainWindow.isFocused()) {
+        mainWindow.hide();
+      } else {
+        mainWindow.show();
+        mainWindow.focus();
+        mainWindow.webContents.send('ultron:hotkey', 'summon');
+      }
+    });
+    const ok2 = globalShortcut.register('Alt+Shift+X', () => {
+      if (mainWindow) {
+        mainWindow.webContents.send('ultron:hotkey', 'kill');
+      }
+    });
+    logLine(`Shortcuts registered: Alt+Space=${ok1} Alt+Shift+X=${ok2}`);
+  } catch (err) {
+    logLine(`Shortcut register warning: ${err.message}`);
+  }
 }
 
 // Window Controls
@@ -105,6 +189,7 @@ ipcMain.handle('ultron:set-mini-mode', (_event, mini) => {
     mainWindow.setSize(360, 118, true);
     mainWindow.setPosition(width - 384, height - 140, true);
   } else {
+    mainWindow.setAlwaysOnTop(false);
     if (savedBounds) mainWindow.setBounds(savedBounds, true);
     else {
       mainWindow.setSize(Math.min(1360, width - 80), Math.min(820, height - 80), true);
@@ -213,6 +298,7 @@ ipcMain.handle('ultron:pc-exec', async (_event, payload) => {
 });
 
 app.whenReady().then(() => {
+  logLine(`App ready v${app.getVersion()} electron=${process.versions.electron}`);
   createWindow();
   registerShortcuts();
 
@@ -226,5 +312,6 @@ app.on('will-quit', () => {
 });
 
 app.on('window-all-closed', () => {
+  logLine('All windows closed, quitting.');
   if (process.platform !== 'darwin') app.quit();
 });

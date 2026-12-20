@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "2.0.0",
-  "description": "ULTRON v2.0 — Iron Man / J.A.R.V.I.S. Hands-Free Voice AI & Full Local Windows PC Pilot powered by your Gemini API Key",
+  "version": "2.0.1",
+  "description": "ULTRON v2.0.1 — Iron Man / J.A.R.V.I.S. Hands-Free Voice AI & Full Local Windows PC Pilot powered by your Gemini API Key",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {
@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "electron": "electron .",
     "desktop": "npm run build && electron .",
-    "dist:exe": "npm run build && electron-builder --win portable"
+    "dist:exe": "npm run build && electron-builder --win nsis"
   },
   "build": {
     "appId": "com.ultron.desktop",
@@ -28,11 +28,21 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": ["x64"]
         }
       ],
-      "artifactName": "ULTRON-${version}-Portable.exe"
+      "artifactName": "ULTRON-${version}-Setup.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ULTRON",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
     }
   },
   "dependencies": {
