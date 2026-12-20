@@ -607,7 +607,21 @@ async function windowsSetting({ action = '', value = '' } = {}) {
   return { ok: false, error: `Unknown windows_setting action: ${action}` };
 }
 
+function disposeWorker() {
+  try {
+    if (worker && !worker.killed) worker.kill();
+  } catch {}
+  worker = null;
+  workerReady = false;
+  for (const [, entry] of pending) {
+    clearTimeout(entry.timer);
+    entry.resolve({ ok: false, error: 'Shutdown' });
+  }
+  pending.clear();
+}
+
 module.exports = {
+  disposeWorker,
   moveMouse,
   clickAt,
   scrollWheel,

@@ -45,17 +45,23 @@ export const OpenUltronOrb: React.FC<OpenUltronOrbProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(size * dpr);
     canvas.height = Math.round(size * dpr);
 
-    // Full 4K-sharp OpenUltron v3 grain density (96,000 grains!)
-    const grains = size >= 320 ? 96000 : 32000;
+    // Balanced crisp 64,000 grains @ DPR<=2 prevents SwiftShader renderer stalls/crashes
+    const grains = size >= 320 ? 64000 : 28000;
     const orb = NeuralOrb.create(canvas, grains);
     if (!orb) {
       setFallback(true);
       return;
     }
+
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setFallback(true);
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost);
 
     const params = new OrbParams(0.28);
     let raf = 0;
@@ -99,6 +105,7 @@ export const OpenUltronOrb: React.FC<OpenUltronOrbProps> = ({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
       orb.dispose();
     };
   }, [size]);

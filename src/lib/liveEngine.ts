@@ -102,6 +102,9 @@ const VISUAL_TOOLS = new Set([
   'office_excel',
   'office_powerpoint',
   'office_outlook',
+  'office_edit_word',
+  'office_edit_excel',
+  'office_edit_ppt',
   'connector_exec',
   'ui_elements',
   'click_element',
@@ -265,6 +268,7 @@ Rules:
    - PowerPoint (\`office_powerpoint\`): 16:9 gradient designer theme + 16 layouts (\`title\`, \`agenda\`, \`section\`, \`stats\`, \`big_number\`, \`cards\`, \`two_column\`, \`swot\`, \`timeline\`, \`funnel\`, \`comparison_matrix\`, \`chart\`, \`quote\`, \`bullets\`, \`closing\`) + speaker notes.
    - Word (\`office_word\`): Structured \`blocks\` (\`cover\`, \`kpi_row\`, \`heading1/2\`, \`callout\`, \`bullets\`, \`table\`, \`signature\`) + optional \`watermark\`/\`includeToc\`/\`exportPdf\`.
    - Excel (\`office_excel\`): \`sheets\` with title banner, \`kpis\` (formulas), \`totalsRow\`, \`freezeHeader\`, \`conditionalFormatting\`, \`columnFormats\`, charts, optional \`exportPdf\`.
+   - **EDIT vs CREATE (STRICT!):** Existing/open Word/Excel/PPT file me change/update/add/fix bolne par KABHI create tool mat bula — HAMESHA **\`office_edit_word\` / \`office_edit_excel\` / \`office_edit_ppt\`** use kar (in-place update, zero rebuild)!
    - Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`): Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Webhook.
    - **STRICT NO-REPEAT:** Ek kaam ya sawaal ka jawab SIRF EK BAAR de — complete batane ke baad dobaara mat bol!
    - Confirm save ONLY when tool returns \`ok: true\` and exact \`path\`.

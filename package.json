@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.0.1",
-  "description": "ULTRON v6.0.1 — Real-Time Low-Latency Voice (1024-sample, 320ms VAD), Pre-Loaded Warm UI Automation Worker & Zero Audio Stall",
+  "version": "6.1.0",
+  "description": "ULTRON v6.1.0 — In-Place Live MS Office Editing (Zero Rebuild), Crash Auto-Recovery, ErrorBoundary, WebGL Guards, 30 FPS Pet & Fast Voice",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

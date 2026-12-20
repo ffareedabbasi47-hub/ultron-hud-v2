@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, globalShortcut, safeStorage, desktopCapture
 const path = require('path');
 const fs = require('fs');
 const pc = require('./pcControl.cjs');
-const { officeOutlook } = require('./officeSkills.cjs');
+const { officeOutlook, officeEditWord, officeEditExcel, officeEditPpt } = require('./officeSkills.cjs');
 const { testConnector, execConnector } = require('./connectors.cjs');
 
 let mainWindow = null;
@@ -26,6 +26,12 @@ function logLine(msg) {
   }
 }
 
+process.on('unhandledRejection', (reason) => {
+  logLine(`UNHANDLED_REJECTION: ${reason && reason.stack ? reason.stack : reason}`);
+});
+app.on('child-process-gone', (_e, details) => {
+  logLine(`CHILD_GONE type=${details.type} reason=${details.reason} exit=${details.exitCode}`);
+});
 process.on('uncaughtException', (err) => {
   logLine(`UNCAUGHT: ${err && err.stack ? err.stack : err}`);
   try {
@@ -329,6 +335,20 @@ function createWindow() {
   };
   mainWindow.once('ready-to-show', () => showNow('ready-to-show'));
   setTimeout(() => showNow('timeout-fallback'), 1800);
+
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    logLine(`RENDER_GONE reason=${details.reason} exit=${details.exitCode}`);
+    if (details.reason !== 'clean-exit' && mainWindow && !mainWindow.isDestroyed()) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          logLine('Auto-reloading mainWindow after crash…');
+          mainWindow.reload();
+        }
+      }, 650);
+    }
+  });
+  mainWindow.on('unresponsive', () => logLine('WARN: mainWindow unresponsive'));
+  mainWindow.on('responsive', () => logLine('INFO: mainWindow responsive again'));
 
   mainWindow.webContents.on('did-finish-load', () => {
     logLine(`did-finish-load TITLE=${mainWindow.getTitle()}`);
@@ -715,6 +735,24 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Outlook ok' : 'Outlook err' });
       return res;
     }
+    case 'office_edit_word': {
+      sendPet({ mode: 'working', status: 'Edit Word…' });
+      const res = await officeEditWord(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Word updated' : 'Edit err' });
+      return res;
+    }
+    case 'office_edit_excel': {
+      sendPet({ mode: 'working', status: 'Edit Excel…' });
+      const res = await officeEditExcel(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Excel updated' : 'Edit err' });
+      return res;
+    }
+    case 'office_edit_ppt': {
+      sendPet({ mode: 'working', status: 'Edit PPT…' });
+      const res = await officeEditPpt(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'PPT updated' : 'Edit err' });
+      return res;
+    }
     case 'connector_exec': {
       const cid = String(args.connector || '').toLowerCase();
       sendPet({ mode: 'working', status: `${cid}…` });
@@ -782,6 +820,7 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  try { pc.disposeWorker(); } catch {}
 });
 
 app.on('window-all-closed', () => {

@@ -1966,6 +1966,311 @@ switch ($p.action) {
   return { ok: false, app: 'Outlook', error: r.stderr || r.stdout || 'Outlook COM unavailable (is desktop Outlook signed in?)' };
 }
 
+// =========================================================================
+// 5. TRUE IN-PLACE MS OFFICE EDITING (GetActiveObject -> Edit -> .Save()!)
+//    NEVER rebuilds the file from scratch or creates duplicate copies!
+// =========================================================================
+const EDIT_ATTACH_HELPERS = `
+function GetOrOpenWord([string]$filePath) {
+  $app = $null
+  try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject('Word.Application') } catch {}
+  if (-not $app) {
+    $app = New-Object -ComObject Word.Application
+    $app.Visible = $true
+  }
+  $doc = $null
+  if ($filePath) {
+    $normTarget = [System.IO.Path]::GetFullPath($filePath).ToLower()
+    foreach ($d in $app.Documents) {
+      try { if ([System.IO.Path]::GetFullPath($d.FullName).ToLower() -eq $normTarget) { $doc = $d; break } } catch {}
+    }
+    if (-not $doc -and (Test-Path -LiteralPath $filePath)) { $doc = $app.Documents.Open($filePath) }
+  }
+  if (-not $doc -and $app.Documents.Count -gt 0) { $doc = $app.ActiveDocument }
+  if (-not $doc) { throw 'No open or existing Word document found to edit.' }
+  $doc.Activate(); $app.Visible = $true
+  return @{ app = $app; doc = $doc }
+}
+
+function GetOrOpenExcel([string]$filePath) {
+  $app = $null
+  try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application') } catch {}
+  if (-not $app) {
+    $app = New-Object -ComObject Excel.Application
+    $app.Visible = $true
+  }
+  $wb = $null
+  if ($filePath) {
+    $normTarget = [System.IO.Path]::GetFullPath($filePath).ToLower()
+    foreach ($w in $app.Workbooks) {
+      try { if ([System.IO.Path]::GetFullPath($w.FullName).ToLower() -eq $normTarget) { $wb = $w; break } } catch {}
+    }
+    if (-not $wb -and (Test-Path -LiteralPath $filePath)) { $wb = $app.Workbooks.Open($filePath) }
+  }
+  if (-not $wb -and $app.Workbooks.Count -gt 0) { $wb = $app.ActiveWorkbook }
+  if (-not $wb) { throw 'No open or existing Excel workbook found to edit.' }
+  $wb.Activate(); $app.Visible = $true
+  return @{ app = $app; wb = $wb }
+}
+
+function GetOrOpenPpt([string]$filePath) {
+  $app = $null
+  try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application') } catch {}
+  if (-not $app) {
+    $app = New-Object -ComObject PowerPoint.Application
+    $app.Visible = [Microsoft.Office.Core.MsoTriState]::msoTrue
+  }
+  $pres = $null
+  if ($filePath) {
+    $normTarget = [System.IO.Path]::GetFullPath($filePath).ToLower()
+    foreach ($pr in $app.Presentations) {
+      try { if ([System.IO.Path]::GetFullPath($pr.FullName).ToLower() -eq $normTarget) { $pres = $pr; break } } catch {}
+    }
+    if (-not $pres -and (Test-Path -LiteralPath $filePath)) { $pres = $app.Presentations.Open($filePath) }
+  }
+  if (-not $pres -and $app.Presentations.Count -gt 0) { $pres = $app.ActivePresentation }
+  if (-not $pres) { throw 'No open or existing PowerPoint presentation found to edit.' }
+  return @{ app = $app; pres = $pres }
+}
+
+function RetryCom([scriptblock]$block) {
+  for ($try = 0; $try -lt 4; $try++) {
+    try { return & $block } catch {
+      if ($try -eq 3) { throw }
+      Start-Sleep -Milliseconds 300
+    }
+  }
+}
+`;
+
+async function officeEditWord(args = {}) {
+  const { action = 'get_text', filePath = '', find = '', replace = '', paragraphIndex = 0, text = '', pdfPath = '' } = args;
+  const resolved = filePath ? (path.isAbsolute(filePath) ? filePath : path.join(os.homedir(), 'Desktop', filePath)) : '';
+  const payload = { action: String(action).toLowerCase(), filePath: resolved, find: String(find), replace: String(replace), paragraphIndex: Number(paragraphIndex) || 0, text: String(text), pdfPath: String(pdfPath) };
+  const ps = `
+param([string]$JsonPath)
+$ErrorActionPreference = 'Stop'
+${SHARED_PS_HELPERS}
+${EDIT_ATTACH_HELPERS}
+$p = LoadPayload $JsonPath
+$ctx = RetryCom { GetOrOpenWord $p.filePath }
+$word = $ctx.app; $doc = $ctx.doc
+$docPath = try { [string]$doc.FullName } catch { '' }
+switch ($p.action) {
+  'get_text' {
+    $t = [string]$doc.Content.Text
+    if ($t.Length -gt 8000) { $t = $t.Substring(0, 8000) }
+    Write-Output ('OK|' + (@{ path = $docPath; paragraphs = $doc.Paragraphs.Count; text = $t } | ConvertTo-Json -Compress))
+  }
+  'find_replace' {
+    if (-not $p.find) { throw 'find text required' }
+    $rng = $doc.Content
+    $rng.Find.ClearFormatting(); $rng.Find.Replacement.ClearFormatting()
+    $ok = $rng.Find.Execute([string]$p.find, $false, $false, $false, $false, $false, $true, 1, $false, [string]$p.replace, 2)
+    if ($doc.Path) { $doc.Save() }
+    FocusProcess 'WINWORD'
+    Write-Output ('OK|' + (@{ path = $docPath; replaced = [bool]$ok; saved = [bool]$doc.Path } | ConvertTo-Json -Compress))
+  }
+  'update_paragraph' {
+    $idx = [int]$p.paragraphIndex
+    if ($idx -lt 1 -or $idx -gt $doc.Paragraphs.Count) { throw "Paragraph $idx out of range (1..$($doc.Paragraphs.Count))" }
+    $pr = $doc.Paragraphs.Item($idx).Range
+    $pr.Text = [string]$p.text + [char]13
+    if ($doc.Path) { $doc.Save() }
+    FocusProcess 'WINWORD'
+    Write-Output ('OK|' + (@{ path = $docPath; updatedParagraph = $idx; saved = [bool]$doc.Path } | ConvertTo-Json -Compress))
+  }
+  'append_text' {
+    $sel = $word.Selection
+    $sel.EndKey(6) | Out-Null
+    $sel.TypeParagraph()
+    $sel.Font.Name = 'Segoe UI'; $sel.Font.Size = 10.5; $sel.Font.Bold = 0
+    $sel.TypeText([string]$p.text)
+    if ($doc.Path) { $doc.Save() }
+    FocusProcess 'WINWORD'
+    Write-Output ('OK|' + (@{ path = $docPath; appended = $true; saved = [bool]$doc.Path } | ConvertTo-Json -Compress))
+  }
+  'export_pdf' {
+    $outPdf = if ($p.pdfPath) { $p.pdfPath } elseif ($docPath) { [System.IO.Path]::ChangeExtension($docPath, '.pdf') } else { throw 'Save document first' }
+    $doc.ExportAsFixedFormat($outPdf, 17)
+    Write-Output ('OK|' + (@{ path = $docPath; pdfPath = $outPdf } | ConvertTo-Json -Compress))
+  }
+  default { throw "Unknown Word edit action: $($p.action)" }
+}
+`;
+  const r = await runPsFile(ps, payload, 40000);
+  if (r.ok && r.stdout.includes('OK|')) {
+    const rawJson = r.stdout.split('OK|').slice(1).join('OK|').trim();
+    try { return { ok: true, app: 'Word', action: payload.action, ...JSON.parse(rawJson) }; }
+    catch { return { ok: true, app: 'Word', action: payload.action, raw: rawJson }; }
+  }
+  return { ok: false, app: 'Word', error: r.stderr || r.stdout || 'Word edit failed' };
+}
+
+async function officeEditExcel(args = {}) {
+  const { action = 'read_sheet', filePath = '', sheetName = '', cells = [], row = [], newSheetName = '' } = args;
+  const resolved = filePath ? (path.isAbsolute(filePath) ? filePath : path.join(os.homedir(), 'Desktop', filePath)) : '';
+  const payload = { action: String(action).toLowerCase(), filePath: resolved, sheetName: String(sheetName), cells: Array.isArray(cells) ? cells : [], row: Array.isArray(row) ? row : [], newSheetName: String(newSheetName) };
+  const ps = `
+param([string]$JsonPath)
+$ErrorActionPreference = 'Stop'
+${SHARED_PS_HELPERS}
+${EDIT_ATTACH_HELPERS}
+$p = LoadPayload $JsonPath
+$ctx = RetryCom { GetOrOpenExcel $p.filePath }
+$excel = $ctx.app; $wb = $ctx.wb
+$wbPath = try { [string]$wb.FullName } catch { '' }
+$ws = if ($p.sheetName) { $wb.Worksheets.Item([string]$p.sheetName) } else { $wb.ActiveSheet }
+$ws.Activate()
+switch ($p.action) {
+  'read_sheet' {
+    $ur = $ws.UsedRange
+    $rMax = [Math]::Min(30, $ur.Rows.Count)
+    $cMax = [Math]::Min(12, $ur.Columns.Count)
+    $rowsOut = @()
+    for ($r = 1; $r -le $rMax; $r++) {
+      $rw = @()
+      for ($c = 1; $c -le $cMax; $c++) { $rw += [string]$ur.Cells.Item($r, $c).Text }
+      $rowsOut += ,$rw
+    }
+    Write-Output ('OK|' + (@{ path = $wbPath; sheet = [string]$ws.Name; sheets = @($wb.Worksheets | ForEach-Object { $_.Name }); rows = $rowsOut } | ConvertTo-Json -Depth 4 -Compress))
+  }
+  'set_cells' {
+    foreach ($it in @($p.cells)) {
+      $ref = [string]$it.cell
+      $val = [string]$it.value
+      $rng = $ws.Range($ref)
+      if ($val.StartsWith('=')) { $rng.Formula = $val } else { $rng.Value2 = $it.value }
+    }
+    $excel.CalculateFull()
+    if ($wb.Path) { $wb.Save() }
+    FocusProcess 'EXCEL'
+    Write-Output ('OK|' + (@{ path = $wbPath; sheet = [string]$ws.Name; updated = @($p.cells).Count; saved = [bool]$wb.Path } | ConvertTo-Json -Compress))
+  }
+  'append_row' {
+    $lastR = $ws.UsedRange.Row + $ws.UsedRange.Rows.Count
+    $arr = @($p.row)
+    for ($c = 0; $c -lt $arr.Count; $c++) {
+      $v = [string]$arr[$c]
+      if ($v.StartsWith('=')) { $ws.Cells.Item($lastR, $c + 1).Formula = $v } else { $ws.Cells.Item($lastR, $c + 1).Value2 = $arr[$c] }
+    }
+    $ws.Columns.AutoFit() | Out-Null
+    $excel.CalculateFull()
+    if ($wb.Path) { $wb.Save() }
+    FocusProcess 'EXCEL'
+    Write-Output ('OK|' + (@{ path = $wbPath; sheet = [string]$ws.Name; appendedRow = $lastR; saved = [bool]$wb.Path } | ConvertTo-Json -Compress))
+  }
+  'add_sheet' {
+    $ns = $wb.Worksheets.Add([System.Type]::Missing, $wb.Worksheets.Item($wb.Worksheets.Count))
+    if ($p.newSheetName) { $ns.Name = [string]$p.newSheetName }
+    if ($wb.Path) { $wb.Save() }
+    FocusProcess 'EXCEL'
+    Write-Output ('OK|' + (@{ path = $wbPath; addedSheet = [string]$ns.Name; saved = [bool]$wb.Path } | ConvertTo-Json -Compress))
+  }
+  default { throw "Unknown Excel edit action: $($p.action)" }
+}
+`;
+  const r = await runPsFile(ps, payload, 40000);
+  if (r.ok && r.stdout.includes('OK|')) {
+    const rawJson = r.stdout.split('OK|').slice(1).join('OK|').trim();
+    try { return { ok: true, app: 'Excel', action: payload.action, ...JSON.parse(rawJson) }; }
+    catch { return { ok: true, app: 'Excel', action: payload.action, raw: rawJson }; }
+  }
+  return { ok: false, app: 'Excel', error: r.stderr || r.stdout || 'Excel edit failed' };
+}
+
+async function officeEditPpt(args = {}) {
+  const { action = 'read_slides', filePath = '', slideNumber = 1, find = '', replace = '', title = '', body = '', notes = '' } = args;
+  const resolved = filePath ? (path.isAbsolute(filePath) ? filePath : path.join(os.homedir(), 'Desktop', filePath)) : '';
+  const payload = { action: String(action).toLowerCase(), filePath: resolved, slideNumber: Number(slideNumber) || 1, find: String(find), replace: String(replace), title: String(title), body: String(body), notes: String(notes) };
+  const ps = `
+param([string]$JsonPath)
+$ErrorActionPreference = 'Stop'
+${SHARED_PS_HELPERS}
+${EDIT_ATTACH_HELPERS}
+$p = LoadPayload $JsonPath
+$ctx = RetryCom { GetOrOpenPpt $p.filePath }
+$ppt = $ctx.app; $pres = $ctx.pres
+$presPath = try { [string]$pres.FullName } catch { '' }
+switch ($p.action) {
+  'read_slides' {
+    $out = @()
+    for ($si = 1; $si -le $pres.Slides.Count; $si++) {
+      $sl = $pres.Slides.Item($si)
+      $texts = @()
+      foreach ($sh in $sl.Shapes) {
+        try { if ($sh.HasTextFrame -and $sh.TextFrame.HasText) { $texts += ([string]$sh.TextFrame.TextRange.Text).Trim() } } catch {}
+      }
+      $out += @{ slide = $si; texts = $texts }
+    }
+    Write-Output ('OK|' + (@{ path = $presPath; count = $pres.Slides.Count; slides = $out } | ConvertTo-Json -Depth 4 -Compress))
+  }
+  'replace_text' {
+    if (-not $p.find) { throw 'find text required' }
+    $hits = 0
+    foreach ($sl in $pres.Slides) {
+      foreach ($sh in $sl.Shapes) {
+        try {
+          if ($sh.HasTextFrame -and $sh.TextFrame.HasText) {
+            $cur = [string]$sh.TextFrame.TextRange.Text
+            if ($cur.Contains([string]$p.find)) {
+              $sh.TextFrame.TextRange.Text = $cur.Replace([string]$p.find, [string]$p.replace)
+              $hits++
+            }
+          }
+        } catch {}
+      }
+    }
+    if ($pres.Path) { $pres.Save() }
+    FocusProcess 'POWERPNT'
+    Write-Output ('OK|' + (@{ path = $presPath; replacedCount = $hits; saved = [bool]$pres.Path } | ConvertTo-Json -Compress))
+  }
+  'update_slide_text' {
+    $sn = [int]$p.slideNumber
+    if ($sn -lt 1 -or $sn -gt $pres.Slides.Count) { throw "Slide $sn out of range (1..$($pres.Slides.Count))" }
+    $sl = $pres.Slides.Item($sn)
+    try { $ppt.ActiveWindow.View.GotoSlide($sn) } catch {}
+    $txShapes = @()
+    foreach ($sh in $sl.Shapes) {
+      try { if ($sh.HasTextFrame -and $sh.TextFrame.HasText) { $txShapes += $sh } } catch {}
+    }
+    if ($p.title -and $txShapes.Count -ge 1) { $txShapes[0].TextFrame.TextRange.Text = [string]$p.title }
+    if ($p.body -and $txShapes.Count -ge 2) { $txShapes[1].TextFrame.TextRange.Text = [string]$p.body }
+    if ($p.notes) { try { $sl.NotesPage.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text = [string]$p.notes } catch {} }
+    if ($pres.Path) { $pres.Save() }
+    FocusProcess 'POWERPNT'
+    Write-Output ('OK|' + (@{ path = $presPath; updatedSlide = $sn; saved = [bool]$pres.Path } | ConvertTo-Json -Compress))
+  }
+  'add_slide' {
+    $pos = [Math]::Max(1, [Math]::Min($pres.Slides.Count + 1, [int]$p.slideNumber))
+    $sl = $pres.Slides.Add($pos, 2)
+    if ($p.title) { try { $sl.Shapes.Title.TextFrame.TextRange.Text = [string]$p.title } catch {} }
+    if ($p.body -and $sl.Shapes.Count -ge 2) { try { $sl.Shapes.Item(2).TextFrame.TextRange.Text = [string]$p.body } catch {} }
+    try { $ppt.ActiveWindow.View.GotoSlide($pos) } catch {}
+    if ($pres.Path) { $pres.Save() }
+    FocusProcess 'POWERPNT'
+    Write-Output ('OK|' + (@{ path = $presPath; addedSlide = $pos; totalSlides = $pres.Slides.Count; saved = [bool]$pres.Path } | ConvertTo-Json -Compress))
+  }
+  'delete_slide' {
+    $sn = [int]$p.slideNumber
+    if ($sn -lt 1 -or $sn -gt $pres.Slides.Count) { throw "Slide $sn out of range" }
+    $pres.Slides.Item($sn).Delete()
+    if ($pres.Path) { $pres.Save() }
+    FocusProcess 'POWERPNT'
+    Write-Output ('OK|' + (@{ path = $presPath; deletedSlide = $sn; totalSlides = $pres.Slides.Count; saved = [bool]$pres.Path } | ConvertTo-Json -Compress))
+  }
+  default { throw "Unknown PowerPoint edit action: $($p.action)" }
+}
+`;
+  const r = await runPsFile(ps, payload, 40000);
+  if (r.ok && r.stdout.includes('OK|')) {
+    const rawJson = r.stdout.split('OK|').slice(1).join('OK|').trim();
+    try { return { ok: true, app: 'PowerPoint', action: payload.action, ...JSON.parse(rawJson) }; }
+    catch { return { ok: true, app: 'PowerPoint', action: payload.action, raw: rawJson }; }
+  }
+  return { ok: false, app: 'PowerPoint', error: r.stderr || r.stdout || 'PowerPoint edit failed' };
+}
+
 module.exports = {
   OFFICE_THEMES,
   resolveSafeOfficePath,
@@ -1973,4 +2278,7 @@ module.exports = {
   officeExcel,
   officePowerPoint,
   officeOutlook,
+  officeEditWord,
+  officeEditExcel,
+  officeEditPpt,
 };

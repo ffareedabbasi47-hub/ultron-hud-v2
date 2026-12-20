@@ -32,12 +32,12 @@ export const OpenUltronSphere: React.FC<OpenUltronSphereProps> = ({
     const g = canvas.getContext('2d');
     if (!g) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(size * dpr);
     canvas.height = Math.round(size * dpr);
     g.scale(dpr, dpr);
 
-    const mesh = makeMesh(760, 240, 3, 110);
+    const mesh = makeMesh(640, 200, 3, 92);
     let raf = 0;
     let lastFire = 0;
 

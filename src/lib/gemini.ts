@@ -285,6 +285,57 @@ export const PC_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'office_edit_word',
+    description: 'EDIT an existing or currently open Microsoft Word document IN-PLACE using GetActiveObject (ZERO rebuild, ZERO duplicate copy!). Actions: get_text, find_replace, update_paragraph, append_text, export_pdf.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'get_text | find_replace | update_paragraph | append_text | export_pdf' },
+        filePath: { type: 'STRING', description: 'Optional file path or Desktop filename (blank = active open doc)' },
+        find: { type: 'STRING', description: 'Text to find (for find_replace)' },
+        replace: { type: 'STRING', description: 'Replacement text (for find_replace)' },
+        paragraphIndex: { type: 'NUMBER', description: '1-based paragraph index (for update_paragraph)' },
+        text: { type: 'STRING', description: 'Text to write/append' },
+        pdfPath: { type: 'STRING', description: 'Optional PDF output path' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'office_edit_excel',
+    description: 'EDIT an existing or currently open Microsoft Excel workbook IN-PLACE using GetActiveObject (ZERO rebuild, ZERO duplicate copy!). Actions: read_sheet, set_cells, append_row, add_sheet.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'read_sheet | set_cells | append_row | add_sheet' },
+        filePath: { type: 'STRING', description: 'Optional file path or Desktop filename (blank = active open workbook)' },
+        sheetName: { type: 'STRING', description: 'Target sheet name' },
+        cells: { type: 'ARRAY', description: 'For set_cells: [{ cell: "B5", value: 45000 }]', items: { type: 'OBJECT' } },
+        row: { type: 'ARRAY', description: 'For append_row: row cell values', items: { type: 'STRING' } },
+        newSheetName: { type: 'STRING', description: 'For add_sheet' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'office_edit_ppt',
+    description: 'EDIT an existing or currently open Microsoft PowerPoint presentation IN-PLACE using GetActiveObject (preserves all themes/design, ZERO rebuild!). Actions: read_slides, replace_text, update_slide_text, add_slide, delete_slide.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'read_slides | replace_text | update_slide_text | add_slide | delete_slide' },
+        filePath: { type: 'STRING', description: 'Optional file path or Desktop filename (blank = active open deck)' },
+        slideNumber: { type: 'NUMBER', description: '1-based slide number' },
+        find: { type: 'STRING', description: 'Text to find (for replace_text)' },
+        replace: { type: 'STRING', description: 'Replacement text (for replace_text)' },
+        title: { type: 'STRING', description: 'New/updated title' },
+        body: { type: 'STRING', description: 'New/updated body text' },
+        notes: { type: 'STRING', description: 'Speaker notes' },
+      },
+      required: ['action'],
+    },
+  },
+  {
     name: 'office_outlook',
     description: 'Control local Microsoft Outlook desktop via COM (zero API key needed when signed in): list_inbox, draft_email, send_email, create_event, list_events.',
     parameters: {
@@ -508,6 +559,7 @@ Core Rules:
    - **PowerPoint (\`office_powerpoint\`):** Hamesha 16:9 professional deck bana with matching \`theme\` (\`midnight\`, \`corporate\`, \`executive\`, \`emerald\`, \`ultron\`, \`ocean\`, \`crimson\`) aur **16 varied layouts** mix kar: \`title\` -> \`agenda\` -> \`section\`/\`stats\`/\`big_number\` -> \`cards\` -> \`two_column\`/\`swot\` -> \`timeline\`/\`funnel\` -> \`chart\`/\`comparison_matrix\` -> \`quote\` -> \`closing\`. Speaker \`notes\` bhi add kar.
    - **Word (\`office_word\`):** Hamesha structured \`blocks\` use kar (\`cover\`, \`kpi_row\`, \`heading1/2\`, \`callout\`, \`bullets\`, \`table\`, \`signature\`, \`page_break\`, optional \`watermark\`/\`includeToc\`/\`exportPdf\`).
    - **Excel (\`office_excel\`):** Hamesha \`sheets\` format use kar with \`title\`, \`subtitle\`, \`kpis\` (real formulas), \`headers\` + \`rows\` + \`totalsRow: true\`, \`freezeHeader: true\`, \`conditionalFormatting\`, \`columnFormats\`, native \`chart\`, optional \`exportPdf\`.
+   - **EDIT vs CREATE (STRICT!):** Agar user **existing / open** Word, Excel, ya PowerPoint file me koi change/edit/update/add/delete/fix bole — KABHI \`office_word\`/\`office_excel\`/\`office_powerpoint\` (create tools) mat bula! **HAMESHA \`office_edit_word\`, \`office_edit_excel\`, ya \`office_edit_ppt\`** use kar taaki original file bina rebuild/duplicate copy ke **in-place** update ho!
    - **Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`):** Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Custom Webhook directly call kar jab configured ho.
    - **No Repeat Rule:** Ek kaam complete ho jaaye to SIRF EK BAAR crisp 3-4 line summary de — dobaara repeat mat kar!
    - **Save verification:** Sirf tool ke \`ok: true\` aur \`path\` dekh kar hi confirm kar ki file save hui. Error aaye to honestly bata aur fix try kar.

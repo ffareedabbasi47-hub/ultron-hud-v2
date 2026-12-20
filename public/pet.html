@@ -182,7 +182,13 @@
   });
 
   let t = 0;
-  function draw() {
+  let lastDraw = 0;
+  function draw(now = 0) {
+    requestAnimationFrame(draw);
+    // Cap Pet animation at ~30 FPS (butter smooth, 50% lower CPU!)
+    if (now - lastDraw < 32) return;
+    lastDraw = now;
+
     const col = getActiveColor();
     const lvl = Math.max(0, Math.min(1, Number(state.level) || 0));
     const speed = state.mode === 'working' ? 0.085 : state.mode === 'thinking' ? 0.065 : state.mode === 'speaking' ? 0.055 : state.mode === 'listening' ? 0.042 : state.mode === 'paused' ? 0.006 : 0.022;
@@ -331,10 +337,8 @@
       ctx.stroke();
       ctx.restore();
     }
-
-    requestAnimationFrame(draw);
   }
-  draw();
+  requestAnimationFrame(draw);
 
   stage.addEventListener('dblclick', () => window.ultronPet?.sendAction('show-hud'));
   document.addEventListener('contextmenu', (e) => {
