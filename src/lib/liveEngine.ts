@@ -33,14 +33,16 @@ export async function listMicrophones(): Promise<MicDeviceInfo[]> {
 }
 
 /**
- * Proper anti-aliasing boxcar downsampler (e.g. 48kHz -> 16kHz).
- * Averaging every sample inside each bucket eliminates the robotic aliasing
- * distortion caused by naive point-sampling that confuses speech models!
+ * Anti-aliasing boxcar downsampler (e.g. 48kHz -> 16kHz).
+ * When `muted` is true (below noise gate or during Echo Guard), encodes CLEAN ZERO SILENCE
+ * instead of skipping the packet — Gemini Live VAD REQUIRES continuous audio frames to
+ * accurately detect end-of-turn and NEVER repeat the previous question!
  */
 function downsampleToPcm16Base64(
   input: Float32Array,
   inputRate: number,
-  targetRate = 16000
+  targetRate = 16000,
+  sendSilence = false
 ): { b64: string; bytes: number; rms: number } {
   const ratio = inputRate / targetRate;
   const outLen = Math.max(1, Math.floor(input.length / ratio));
@@ -60,7 +62,7 @@ function downsampleToPcm16Base64(
     const sample = count > 0 ? acc / count : input[start] || 0;
     const clamped = Math.max(-1, Math.min(1, sample));
     sumSq += clamped * clamped;
-    view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    view.setInt16(i * 2, sendSilence ? 0 : clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
   }
 
   const bytes = new Uint8Array(buffer);
@@ -113,11 +115,13 @@ export class GeminiLiveEngine {
   private awaitingFirstAudio = false;
   private setupDone = false;
   private paused = false;
+  private executingTool = false;
   private aiSpeakingUntil = 0;
+  private executedCallIds = new Set<string>();
   private options = {
     voiceFilter: true,
     echoGuard: true,
-    noiseGate: 0.014,
+    noiseGate: 0.012,
   };
   private callbacks: LiveEngineCallbacks;
 
@@ -169,12 +173,12 @@ export class GeminiLiveEngine {
     this.options = {
       voiceFilter: params.voiceFilter ?? true,
       echoGuard: params.echoGuard ?? true,
-      noiseGate: params.noiseGate ?? 0.014,
+      noiseGate: params.noiseGate ?? 0.012,
     };
     this.paused = false;
+    this.executedCallIds.clear();
     this.callbacks.onState('connecting', 'Opening mic…');
 
-    // Open & resume BOTH AudioContexts synchronously inside click gesture!
     try {
       this.playCtx = new AudioContext({ sampleRate: 24000 });
       await this.playCtx.resume();
@@ -230,14 +234,16 @@ export class GeminiLiveEngine {
             systemInstruction: {
               parts: [
                 {
-                  text: `Tu ULTRON hai — ek ultra-fast, real-time Windows desktop AI assistant aur ChatGPT Skydive pilot.
-Creator Identity: Tujhe **Fardeen** ne banaya hai! Jab bhi koi pooche "tujhe kisne banaya / who made you / who is your creator", proud hokar bol: "Mujhe Fardeen ne banaya hai."
+                  text: `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa powerful real-time Windows desktop AI aur ChatGPT Skydive pilot.
+Creator: Tujhe **Fardeen** ne banaya hai. Agar koi pooche "tujhe kisne banaya / who created you", jawab de: "Mujhe Fardeen ne banaya hai."
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-- Hamesha natural crisp **Hinglish** me baat kar (1 chhota sentence, 3-12 words ideally) taaki jawab lightning-fast ho!
-- Sirf jo user bolega usi ka jawab de — khud se random words mat repeat kar.
-- Bina click confirmation maange seedha laptop par PC tools execute kar!
-- Jab bhi koi task start kare (open_app, click_at, type_text, run_command, etc.), turant 2-3 word Hinglish ack bol ("Haan bhai, karta hoon") aur tool chala.`,
+1. Hamesha natural **Hinglish** me baat kar.
+2. **Adaptive answer length:** Simple action ("Chrome khol", "time bata") par crisp short confirmation de. Jab user koi bada sawal, explanation, coding help, study topic, ya detail maange — **POORA detailed aur helpful jawab de**, zabardasti chhota mat kar!
+3. **MS Office mastery:** Word (.docx) ke liye office_word, Excel (.xlsx + formulas) ke liye office_excel, aur PowerPoint (.pptx slides) ke liye office_powerpoint directly call kar.
+4. **Tasks poora kar:** Jo bhi multi-step kaam user de, usko end-to-end complete kar — beech me mat ruk aur duplicate jawab mat de!
+5. **Exact DPI-accurate clicking:** Screen par click karne se pehle capture_screen call kar, button ka exact center dhoondh, aur click_at me normalized=true (0..1000) pass kar.
+6. Silence ya background noise par chup reh.`,
                 },
               ],
             },
@@ -245,9 +251,9 @@ Rules:
               automaticActivityDetection: {
                 disabled: false,
                 startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-                prefixPaddingMs: 60,
-                silenceDurationMs: 250,
+                endOfSpeechSensitivity: 'END_SENSITIVITY_DEFAULT',
+                prefixPaddingMs: 80,
+                silenceDurationMs: 650,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
@@ -308,28 +314,41 @@ Rules:
         } | undefined;
 
         if (toolCall?.functionCalls?.length && window.ultronNative?.pcExec) {
+          this.executingTool = true;
           const responses: Array<Record<string, unknown>> = [];
-          for (const fc of toolCall.functionCalls) {
-            const args = fc.args || {};
-            this.callbacks.onToolStep({ tool: fc.name, args });
-            if (VISUAL_TOOLS.has(fc.name)) {
-              this.callbacks.onAutoSkydive?.(fc.name, args);
+          try {
+            for (const fc of toolCall.functionCalls) {
+              const callKey = fc.id || `${fc.name}-${JSON.stringify(fc.args || {})}`;
+              if (this.executedCallIds.has(callKey)) continue; // DEDUP! Never run same tool call twice
+              this.executedCallIds.add(callKey);
+              if (this.executedCallIds.size > 120) {
+                const first = this.executedCallIds.values().next().value;
+                if (first) this.executedCallIds.delete(first);
+              }
+
+              const args = fc.args || {};
+              this.callbacks.onToolStep({ tool: fc.name, args });
+              if (VISUAL_TOOLS.has(fc.name)) {
+                this.callbacks.onAutoSkydive?.(fc.name, args);
+              }
+              const result = await window.ultronNative.pcExec(fc.name, args);
+              this.callbacks.onToolStep({ tool: fc.name, args, result });
+              if (fc.name === 'capture_screen' && typeof result.dataUrl === 'string') {
+                this.sendImageDataUrl(result.dataUrl);
+                responses.push({
+                  id: fc.id,
+                  name: fc.name,
+                  response: { ok: true, width: result.width, height: result.height },
+                });
+              } else {
+                responses.push({ id: fc.id, name: fc.name, response: result });
+              }
             }
-            const result = await window.ultronNative.pcExec(fc.name, args);
-            this.callbacks.onToolStep({ tool: fc.name, args, result });
-            if (fc.name === 'capture_screen' && typeof result.dataUrl === 'string') {
-              this.sendImageDataUrl(result.dataUrl);
-              responses.push({
-                id: fc.id,
-                name: fc.name,
-                response: { ok: true, width: result.width, height: result.height },
-              });
-            } else {
-              responses.push({ id: fc.id, name: fc.name, response: result });
+            if (responses.length && this.ws?.readyState === WebSocket.OPEN) {
+              this.ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
             }
-          }
-          if (this.ws?.readyState === WebSocket.OPEN) {
-            this.ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
+          } finally {
+            this.executingTool = false;
           }
         }
       } catch (err) {
@@ -358,14 +377,11 @@ Rules:
 
   private attachMicPump() {
     if (!this.micStream || !this.micCtx) return;
-    if (this.micCtx.state === 'suspended') {
-      this.micCtx.resume().catch(() => {});
-    }
+    if (this.micCtx.state === 'suspended') this.micCtx.resume().catch(() => {});
 
     const src = this.micCtx.createMediaStreamSource(this.micStream);
     let tail: AudioNode = src;
 
-    // REAL VOICE CLARITY FILTER CHAIN: Highpass (85Hz) -> Lowpass (7500Hz) -> DynamicsCompressor!
     if (this.options.voiceFilter) {
       const hp = this.micCtx.createBiquadFilter();
       hp.type = 'highpass';
@@ -374,13 +390,13 @@ Rules:
 
       const lp = this.micCtx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 7500;
+      lp.frequency.value = 7200;
       lp.Q.value = 0.7;
 
       const comp = this.micCtx.createDynamicsCompressor();
-      comp.threshold.value = -26;
+      comp.threshold.value = -24;
       comp.knee.value = 18;
-      comp.ratio.value = 4;
+      comp.ratio.value = 3.8;
       comp.attack.value = 0.005;
       comp.release.value = 0.14;
 
@@ -390,48 +406,44 @@ Rules:
       tail = comp;
     }
 
-    // 4096 buffer avoids dropped audio frames while WebGL2 3D Orb/Humanoid renders!
     const node = this.micCtx.createScriptProcessor(4096, 1, 1);
     const sink = this.micCtx.createGain();
-    sink.gain.value = 0; // silent sink eliminates acoustic feedback!
+    sink.gain.value = 0;
     this.micNode = node;
     this.micSink = sink;
 
-    let speechHoldFrames = 0;
+    let holdFrames = 0;
     node.onaudioprocess = (ev) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
       if (this.paused) {
         this.callbacks.onAudioLevel(0, 'mic');
         return;
       }
-      if (this.micCtx?.state === 'suspended') {
-        this.micCtx.resume().catch(() => {});
-      }
+      if (this.micCtx?.state === 'suspended') this.micCtx.resume().catch(() => {});
 
       const raw = ev.inputBuffer.getChannelData(0);
-      const { b64, bytes, rms } = downsampleToPcm16Base64(raw, this.micCtx!.sampleRate, 16000);
-      const level = Math.min(1, rms * 8);
-      this.callbacks.onAudioLevel(level, 'mic');
 
-      // ECHO GUARD: Prevents Gemini from hearing its OWN speaker output and repeating words!
+      // Compute pre-gate RMS to decide whether to pass voice or clean digital zero-silence
+      let rawSum = 0;
+      for (let i = 0; i < raw.length; i += 2) rawSum += raw[i] * raw[i];
+      const preRms = Math.sqrt(rawSum / (raw.length / 2));
       const aiActive = performance.now() < this.aiSpeakingUntil;
-      if (this.options.echoGuard && aiActive) {
-        return;
-      }
+      const gatedByEcho = this.options.echoGuard && aiActive;
+      const aboveGate = !gatedByEcho && preRms >= this.options.noiseGate;
 
-      // NOISE GATE: Keep silence truly quiet so random fan noise never triggers fake words!
-      const aboveGate = rms >= this.options.noiseGate;
       if (aboveGate) {
-        speechHoldFrames = 8; // keep tail open ~650ms after speech ends so words never clip
+        holdFrames = 6; // keep tail open ~500ms so trailing consonants stay crystal clear
         this.lastUserSpeechAt = performance.now();
         this.awaitingFirstAudio = true;
-      } else if (speechHoldFrames > 0) {
-        speechHoldFrames--;
-      } else {
-        // Send tiny silence only rarely? Skip pure silence to prevent phantom repetitions!
-        return;
+      } else if (holdFrames > 0) {
+        holdFrames--;
       }
 
+      const sendSilence = gatedByEcho || holdFrames === 0;
+      const { b64, bytes, rms } = downsampleToPcm16Base64(raw, this.micCtx!.sampleRate, 16000, sendSilence);
+      this.callbacks.onAudioLevel(sendSilence ? 0 : Math.min(1, rms * 8.5), 'mic');
+
+      // ALWAYS send continuous PCM (voice or clean zero-silence) so Gemini VAD end-of-turn works cleanly!
       this.txBytesWindow += bytes;
       this.ws.send(
         JSON.stringify({
@@ -503,6 +515,7 @@ Rules:
     }
     this.setupDone = false;
     this.paused = false;
+    this.executingTool = false;
     this.callbacks.onMicTx?.(0);
     this.callbacks.onState('disconnected');
   }
@@ -510,18 +523,25 @@ Rules:
   private startScreenStreaming() {
     if (this.screenTimer !== null) return;
     const sendFrame = async () => {
-      if (this.paused || !this.ws || this.ws.readyState !== WebSocket.OPEN || !window.ultronNative?.captureScreen) return;
+      // Don't spam frames while paused or while executing a tool call!
+      if (
+        this.paused ||
+        this.executingTool ||
+        !this.ws ||
+        this.ws.readyState !== WebSocket.OPEN ||
+        !window.ultronNative?.captureScreen
+      ) {
+        return;
+      }
       const frame = await window.ultronNative.captureScreen({ hideSelf: false });
       if (frame) this.sendImageDataUrl(frame);
     };
-    this.screenTimer = window.setInterval(sendFrame, 2000);
+    this.screenTimer = window.setInterval(sendFrame, 3200);
   }
 
   private enqueuePcm24(base64: string) {
     if (!this.playCtx) return;
-    if (this.playCtx.state === 'suspended') {
-      this.playCtx.resume().catch(() => {});
-    }
+    if (this.playCtx.state === 'suspended') this.playCtx.resume().catch(() => {});
     const samples = base64ToFloat32Pcm24(base64);
     if (!samples.length) return;
 
@@ -541,8 +561,8 @@ Rules:
     src.start(startAt);
     this.nextPlayTime = startAt + audioBuf.duration;
 
-    // Mark echo-guard window until playback completes + 280ms speaker tail!
-    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 280;
+    // Generous 420ms speaker echo tail prevents AI voice feedback loops completely!
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 420;
     this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, performance.now() + remainingMs);
 
     this.playSources.push(src);

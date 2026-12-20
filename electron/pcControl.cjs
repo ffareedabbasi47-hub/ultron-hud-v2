@@ -8,8 +8,6 @@ function escapeSendKeys(text) {
   return String(text).replace(/([+^%~(){}[\]])/g, '{$1}');
 }
 
-// Persistent warm PowerShell worker so Win32 mouse/keyboard/hotkey execute in ~30-60ms
-// instead of spawning powershell.exe + compiling Add-Type (~1200ms) on every single action!
 let worker = null;
 let workerReady = false;
 let reqId = 1;
@@ -62,17 +60,21 @@ function initWorker() {
     pending.clear();
   });
 
-  // Pre-compile Win32 + SendKeys helpers ONCE at boot for <50ms actions!
+  // Pre-compile DPI-AWARE Win32 mouse/keyboard helpers ONCE at startup!
+  // Calling SetProcessDPIAware() guarantees EXACT pixel clicks on 125%/150%/200% Windows scaling!
   const bootstrap = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class UInput {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
 }
 "@
+[UInput]::SetProcessDPIAware() | Out-Null
 Write-Output "__ULTRON_READY__"
 `;
   try {
@@ -84,10 +86,23 @@ Write-Output "__ULTRON_READY__"
   return p;
 }
 
-// Warm up worker immediately when module loads
 initWorker();
 
-function runFast(cmd, timeoutMs = 4000) {
+function waitWorkerReady(maxWaitMs = 3000) {
+  return new Promise((resolve) => {
+    if (workerReady) return resolve(true);
+    const start = Date.now();
+    const check = () => {
+      if (workerReady || Date.now() - start >= maxWaitMs) return resolve(workerReady);
+      setTimeout(check, 40);
+    };
+    check();
+  });
+}
+
+async function runFast(cmd, timeoutMs = 6000) {
+  initWorker();
+  await waitWorkerReady(3000);
   return new Promise((resolve) => {
     const p = initWorker();
     const id = String(reqId++);
@@ -107,7 +122,7 @@ function runFast(cmd, timeoutMs = 4000) {
   });
 }
 
-function runPowerShell(script, timeoutMs = 20000) {
+function runPowerShell(script, timeoutMs = 30000) {
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
@@ -123,6 +138,114 @@ function runPowerShell(script, timeoutMs = 20000) {
       }
     );
   });
+}
+
+function resolveDocPath(filePath, defaultName) {
+  if (filePath && String(filePath).trim()) return path.resolve(String(filePath).trim());
+  return path.join(os.homedir(), 'Desktop', defaultName);
+}
+
+// =========================================================================
+// REAL MS OFFICE SKILLS (Word, Excel, PowerPoint via Native Windows COM)
+// =========================================================================
+async function officeWord({ filePath, title = 'Document', content = '', append = false, openAfter = true }) {
+  const outPath = resolveDocPath(filePath, `ULTRON_${Date.now()}.docx`).replace(/'/g, "''");
+  const safeTitle = String(title || '').replace(/'/g, "''");
+  const safeBody = String(content || '').replace(/'/g, "''");
+  const openExisting = append && fs.existsSync(outPath.replace(/''/g, "'"));
+
+  const ps = `
+$ErrorActionPreference = 'Stop'
+$word = New-Object -ComObject Word.Application
+$word.Visible = ${openAfter ? '$true' : '$false'}
+${openExisting ? `$doc = $word.Documents.Open('${outPath}')` : `$doc = $word.Documents.Add()`}
+$sel = $word.Selection
+${openExisting ? `$sel.EndKey(6) | Out-Null; $sel.TypeParagraph()` : ''}
+${safeTitle ? `$sel.Font.Size = 18; $sel.Font.Bold = 1; $sel.TypeText('${safeTitle}'); $sel.TypeParagraph(); $sel.Font.Size = 11; $sel.Font.Bold = 0;` : ''}
+$sel.TypeText('${safeBody}')
+$doc.SaveAs2('${outPath}')
+${openAfter ? '' : '$doc.Close(); $word.Quit();'}
+Write-Output "SAVED:${outPath}"
+`;
+  const r = await runPowerShell(ps, 35000);
+  if (r.ok) return { ok: true, app: 'Word', path: outPath.replace(/''/g, "'"), opened: Boolean(openAfter) };
+  // Honest fallback if MS Word isn't installed
+  return { ok: false, app: 'Word', error: r.stderr || 'Microsoft Word COM unavailable (is MS Office installed?)' };
+}
+
+async function officeExcel({ filePath, sheetName = 'Sheet1', rows = [], openAfter = true }) {
+  const outPath = resolveDocPath(filePath, `ULTRON_${Date.now()}.xlsx`).replace(/'/g, "''");
+  const tmpJson = path.join(os.tmpdir(), `ultron_xlsx_${Date.now()}.json`);
+  const normalizedRows = Array.isArray(rows) ? rows : [];
+  fs.writeFileSync(tmpJson, JSON.stringify(normalizedRows), 'utf-8');
+  const safeJson = tmpJson.replace(/'/g, "''");
+  const safeSheet = String(sheetName || 'Sheet1').replace(/'/g, "''");
+
+  const ps = `
+$ErrorActionPreference = 'Stop'
+$data = Get-Content -Raw -Path '${safeJson}' -Encoding UTF8 | ConvertFrom-Json
+$excel = New-Object -ComObject Excel.Application
+$excel.Visible = ${openAfter ? '$true' : '$false'}
+$excel.DisplayAlerts = $false
+$wb = $excel.Workbooks.Add()
+$ws = $wb.Worksheets.Item(1)
+$ws.Name = '${safeSheet}'
+for ($r = 0; $r -lt $data.Count; $r++) {
+  $row = $data[$r]
+  for ($c = 0; $c -lt $row.Count; $c++) {
+    $val = [string]$row[$c]
+    if ($val.StartsWith('=')) {
+      $ws.Cells.Item($r + 1, $c + 1).Formula = $val
+    } else {
+      $ws.Cells.Item($r + 1, $c + 1).Value2 = $row[$c]
+    }
+    if ($r -eq 0) { $ws.Cells.Item(1, $c + 1).Font.Bold = $true }
+  }
+}
+$ws.Columns.AutoFit() | Out-Null
+$wb.SaveAs('${outPath}')
+${openAfter ? '' : '$wb.Close(); $excel.Quit();'}
+Remove-Item -Path '${safeJson}' -Force -ErrorAction SilentlyContinue
+Write-Output "SAVED:${outPath}"
+`;
+  const r = await runPowerShell(ps, 40000);
+  if (r.ok) return { ok: true, app: 'Excel', path: outPath.replace(/''/g, "'"), rowCount: normalizedRows.length, opened: Boolean(openAfter) };
+  try { fs.unlinkSync(tmpJson); } catch {}
+  return { ok: false, app: 'Excel', error: r.stderr || 'Microsoft Excel COM unavailable (is MS Office installed?)' };
+}
+
+async function officePowerPoint({ filePath, slides = [], openAfter = true }) {
+  const outPath = resolveDocPath(filePath, `ULTRON_${Date.now()}.pptx`).replace(/'/g, "''");
+  const tmpJson = path.join(os.tmpdir(), `ultron_pptx_${Date.now()}.json`);
+  const normalizedSlides = Array.isArray(slides) && slides.length ? slides : [{ title: 'Presentation', body: 'Created by ULTRON' }];
+  fs.writeFileSync(tmpJson, JSON.stringify(normalizedSlides), 'utf-8');
+  const safeJson = tmpJson.replace(/'/g, "''");
+
+  const ps = `
+$ErrorActionPreference = 'Stop'
+$slides = Get-Content -Raw -Path '${safeJson}' -Encoding UTF8 | ConvertFrom-Json
+$ppt = New-Object -ComObject PowerPoint.Application
+$ppt.Visible = [Microsoft.Office.Core.MsoTriState]::msoTrue
+$pres = $ppt.Presentations.Add()
+for ($i = 0; $i -lt $slides.Count; $i++) {
+  $layout = if ($i -eq 0) { 1 } else { 2 }
+  $slide = $pres.Slides.Add($i + 1, $layout)
+  $sTitle = [string]$slides[$i].title
+  $sBody = [string]$slides[$i].body
+  $slide.Shapes.Title.TextFrame.TextRange.Text = $sTitle
+  if ($slide.Shapes.Count -ge 2) {
+    $slide.Shapes.Item(2).TextFrame.TextRange.Text = $sBody
+  }
+}
+$pres.SaveAs('${outPath}')
+${openAfter ? '' : '$pres.Close(); $ppt.Quit();'}
+Remove-Item -Path '${safeJson}' -Force -ErrorAction SilentlyContinue
+Write-Output "SAVED:${outPath}"
+`;
+  const r = await runPowerShell(ps, 45000);
+  if (r.ok) return { ok: true, app: 'PowerPoint', path: outPath.replace(/''/g, "'"), slideCount: normalizedSlides.length, opened: Boolean(openAfter) };
+  try { fs.unlinkSync(tmpJson); } catch {}
+  return { ok: false, app: 'PowerPoint', error: r.stderr || 'Microsoft PowerPoint COM unavailable (is MS Office installed?)' };
 }
 
 let prevCpu = os.cpus();
@@ -183,23 +306,30 @@ function getSystemInfo() {
   };
 }
 
-async function moveMouse(x, y) {
-  const xi = Math.round(Number(x) || 0);
-  const yi = Math.round(Number(y) || 0);
-  const r = await runFast(`[UInput]::SetCursorPos(${xi}, ${yi}) | Out-Null`);
-  return { ok: r.ok, x: xi, y: yi, error: r.error };
+// DPI-AWARE coordinate move/click using TRUE physical monitor pixels (SM_CXSCREEN / SM_CYSCREEN)!
+async function moveMouse(x, y, normalized = false) {
+  const xv = Number(x) || 0;
+  const yv = Number(y) || 0;
+  const cmd = normalized
+    ? `$px = [int][math]::Round((${xv} / 1000.0) * [UInput]::GetSystemMetrics(0)); $py = [int][math]::Round((${yv} / 1000.0) * [UInput]::GetSystemMetrics(1)); [UInput]::SetCursorPos($px, $py) | Out-Null`
+    : `[UInput]::SetCursorPos(${Math.round(xv)}, ${Math.round(yv)}) | Out-Null`;
+  const r = await runFast(cmd);
+  return { ok: r.ok, x: xv, y: yv, normalized, error: r.error };
 }
 
-async function clickAt(x, y, button = 'left', isDouble = false) {
-  const xi = Math.round(Number(x) || 0);
-  const yi = Math.round(Number(y) || 0);
+async function clickAt(x, y, button = 'left', isDouble = false, normalized = false) {
+  const xv = Number(x) || 0;
+  const yv = Number(y) || 0;
   const down = button === 'right' ? '0x0008' : button === 'middle' ? '0x0020' : '0x0002';
   const up = button === 'right' ? '0x0010' : button === 'middle' ? '0x0040' : '0x0004';
-  const cmd = isDouble
-    ? `[UInput]::SetCursorPos(${xi}, ${yi}) | Out-Null; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0); Start-Sleep -Milliseconds 35; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`
-    : `[UInput]::SetCursorPos(${xi}, ${yi}) | Out-Null; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`;
-  const r = await runFast(cmd);
-  return { ok: r.ok, x: xi, y: yi, button, double: isDouble, error: r.error };
+  const pos = normalized
+    ? `$px = [int][math]::Round((${xv} / 1000.0) * [UInput]::GetSystemMetrics(0)); $py = [int][math]::Round((${yv} / 1000.0) * [UInput]::GetSystemMetrics(1));`
+    : `$px = ${Math.round(xv)}; $py = ${Math.round(yv)};`;
+  const clickSeq = isDouble
+    ? `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 40; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0); Start-Sleep -Milliseconds 45; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`
+    : `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 40; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`;
+  const r = await runFast(`${pos} ${clickSeq}`);
+  return { ok: r.ok, x: xv, y: yv, normalized, button, double: isDouble, error: r.error };
 }
 
 async function scrollWheel(delta = -360) {
@@ -210,7 +340,7 @@ async function scrollWheel(delta = -360) {
 
 async function typeText(text) {
   const safe = escapeSendKeys(text).replace(/'/g, "''");
-  const r = await runFast(`[System.Windows.Forms.SendKeys]::SendWait('${safe}')`, 6000);
+  const r = await runFast(`[System.Windows.Forms.SendKeys]::SendWait('${safe}')`, 8000);
   return { ok: r.ok, typedLength: String(text).length, error: r.error };
 }
 
@@ -231,20 +361,40 @@ async function openTarget(target) {
 
   const aliases = {
     chrome: 'chrome',
+    'google chrome': 'chrome',
+    google: 'https://www.google.com',
+    youtube: 'https://www.youtube.com',
+    gmail: 'https://mail.google.com',
+    github: 'https://github.com',
+    chatgpt: 'https://chatgpt.com',
+    instagram: 'https://www.instagram.com',
+    whatsapp: 'whatsapp:',
+    word: 'winword',
+    'ms word': 'winword',
+    excel: 'excel',
+    'ms excel': 'excel',
+    powerpoint: 'powerpnt',
+    'ms powerpoint': 'powerpnt',
+    ppt: 'powerpnt',
+    outlook: 'outlook',
     edge: 'msedge',
     vscode: 'code',
     'vs code': 'code',
+    code: 'code',
     notepad: 'notepad',
     calculator: 'calc',
     calc: 'calc',
     explorer: 'explorer',
+    'file explorer': 'explorer',
     files: 'explorer',
+    desktop: path.join(os.homedir(), 'Desktop'),
+    downloads: path.join(os.homedir(), 'Downloads'),
+    documents: path.join(os.homedir(), 'Documents'),
     terminal: 'wt',
     cmd: 'cmd',
     powershell: 'powershell',
     spotify: 'spotify:',
     settings: 'ms-settings:',
-    whatsapp: 'whatsapp:',
     paint: 'mspaint',
     taskmanager: 'taskmgr',
     'task manager': 'taskmgr',
@@ -323,4 +473,7 @@ module.exports = {
   writeFileText,
   getSystemInfo,
   getOpenWindows,
+  officeWord,
+  officeExcel,
+  officePowerPoint,
 };

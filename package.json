@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "5.1.0",
-  "description": "ULTRON v5.1 — Voice Filter & Echo Guard, Background Continuous Listening, Top Floating Pause Bar, All 3 OpenUltron Models & 7 Themes",
+  "version": "5.2.0",
+  "description": "ULTRON v5.2 — Fixed Continuous Silence PCM & Dedup, Spatial Backdrop, Smart Windows Actions & 3 OpenUltron Models",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

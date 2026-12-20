@@ -424,22 +424,29 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       return { ok: true, x: px, y: py };
     }
     case 'move_mouse': {
-      const px = Math.round(args.normalized ? (Number(args.x) / 1000) * d.size.width : Number(args.x) || 0);
-      const py = Math.round(args.normalized ? (Number(args.y) / 1000) * d.size.height : Number(args.y) || 0);
-      sendOverlay({ active: true, status: 'MOVING', cursor: { x: px, y: py } });
-      return pc.moveMouse(px, py);
+      if (args.normalized) {
+        const ox = Math.round((Number(args.x) / 1000) * d.size.width);
+        const oy = Math.round((Number(args.y) / 1000) * d.size.height);
+        sendOverlay({ active: true, status: 'MOVING', cursor: { x: ox, y: oy } });
+        return pc.moveMouse(args.x, args.y, true);
+      }
+      sendOverlay({ active: true, status: 'MOVING', cursor: { x: Number(args.x) || 0, y: Number(args.y) || 0 } });
+      return pc.moveMouse(args.x, args.y, false);
     }
     case 'click_at': {
-      const px = Math.round(args.normalized ? (Number(args.x) / 1000) * d.size.width : Number(args.x) || 0);
-      const py = Math.round(args.normalized ? (Number(args.y) / 1000) * d.size.height : Number(args.y) || 0);
+      const ox = Math.round(args.normalized ? (Number(args.x) / 1000) * d.size.width : Number(args.x) || 0);
+      const oy = Math.round(args.normalized ? (Number(args.y) / 1000) * d.size.height : Number(args.y) || 0);
       sendOverlay({
         active: true,
-        status: `CLICK (${px}, ${py})`,
-        reticle: { x: px - 36, y: py - 24, w: 72, h: 48, label: args.label || 'Click', sub: `${px}, ${py}` },
-        cursor: { x: px, y: py },
+        status: `CLICK (${args.label || `${ox},${oy}`})`,
+        reticle: { x: ox - 36, y: oy - 24, w: 72, h: 48, label: args.label || 'Click', sub: `${ox}, ${oy}` },
+        cursor: { x: ox, y: oy },
       });
-      return pc.clickAt(px, py, args.button || 'left', Boolean(args.double));
+      return pc.clickAt(args.x, args.y, args.button || 'left', Boolean(args.double), Boolean(args.normalized));
     }
+    case 'office_word': return pc.officeWord(args);
+    case 'office_excel': return pc.officeExcel(args);
+    case 'office_powerpoint': return pc.officePowerPoint(args);
     case 'scroll': return pc.scrollWheel(args.delta);
     case 'type_text': return pc.typeText(args.text);
     case 'press_hotkey': return pc.pressHotkey(args.keys);

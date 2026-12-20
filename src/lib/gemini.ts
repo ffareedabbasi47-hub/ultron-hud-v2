@@ -149,6 +149,62 @@ export const PC_TOOL_DECLARATIONS = [
     description: 'Return real CPU %, RAM used/total GB, hostname, username, and home directory.',
     parameters: { type: 'OBJECT', properties: {} },
   },
+  {
+    name: 'office_word',
+    description: 'Create or append to a REAL Microsoft Word (.docx) document using Windows COM automation.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        filePath: { type: 'STRING', description: 'Optional full .docx path (defaults to Desktop)' },
+        title: { type: 'STRING', description: 'Heading / title text' },
+        content: { type: 'STRING', description: 'Full body text of the Word document' },
+        append: { type: 'BOOLEAN', description: 'Append to existing file if true' },
+        openAfter: { type: 'BOOLEAN', description: 'Keep Word visible after saving (default true)' },
+      },
+      required: ['content'],
+    },
+  },
+  {
+    name: 'office_excel',
+    description: 'Create a REAL Microsoft Excel (.xlsx) spreadsheet with rows, headers, and formulas (e.g. =SUM(B2:B10)) using Windows COM.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        filePath: { type: 'STRING', description: 'Optional full .xlsx path (defaults to Desktop)' },
+        sheetName: { type: 'STRING', description: 'Worksheet name' },
+        rows: {
+          type: 'ARRAY',
+          description: '2D array of rows, e.g. [["Item","Price"],["Apple",50],["Total","=SUM(B2:B2)"]]',
+          items: { type: 'ARRAY', items: { type: 'STRING' } },
+        },
+        openAfter: { type: 'BOOLEAN', description: 'Keep Excel visible after saving (default true)' },
+      },
+      required: ['rows'],
+    },
+  },
+  {
+    name: 'office_powerpoint',
+    description: 'Create a REAL Microsoft PowerPoint (.pptx) presentation with multiple slides using Windows COM.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        filePath: { type: 'STRING', description: 'Optional full .pptx path (defaults to Desktop)' },
+        slides: {
+          type: 'ARRAY',
+          description: 'List of slides with title and body text',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              title: { type: 'STRING' },
+              body: { type: 'STRING' },
+            },
+          },
+        },
+        openAfter: { type: 'BOOLEAN', description: 'Keep PowerPoint visible after saving (default true)' },
+      },
+      required: ['slides'],
+    },
+  },
 ];
 
 function scoreModel(id: string): number {
@@ -330,13 +386,14 @@ export async function runAutonomousUltron(params: {
   const start = performance.now();
   const hasNativePc = Boolean(window.ultronNative?.pcExec);
 
-  const systemInstruction = `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa ultra-fast Windows desktop AI aur ChatGPT Skydive pilot.
+  const systemInstruction = `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa powerful Windows desktop AI aur ChatGPT Skydive pilot.
 Creator Identity: Tujhe **Fardeen** ne banaya hai. Jab koi pooche "kisne banaya / who made you", bol: "Mujhe Fardeen ne banaya hai."
 Current mode: ${params.mode.toUpperCase()}.
-- Hamesha natural crisp **Hinglish** me baat kar (1 chhota sentence, fast response — jaise "Haan bhai, Chrome khol diya", "Screen dekh li, ye raha").
-- ACT mode: bina click confirmation maange seedha PC tools execute kar. Screen par click ke liye zaroorat par capture_screen -> click_at (normalized=true, 0..1000).
-- GUIDE mode: capture_screen -> highlight_on_screen (0..1000) se real laptop desktop par reticle dikha.
-- Voice audio ko English, Hindi, ya Hinglish me samajh kar turant kaam kar.`;
+- Hamesha natural **Hinglish** me baat kar.
+- **Adaptive length:** Simple commands ("Chrome khol") ke liye crisp short jawab de. **Complex sawal, explanation, coding, report, essay, ya planning** ke liye **POORA detailed, thorough, well-structured jawab de** — kabhi bhi cut ya lazy mat ho!
+- **MS Office Skill:** Word documents (office_word), Excel spreadsheets with formulas (office_excel), aur PowerPoint decks (office_powerpoint) directly real MS Office COM se bana aur open kar.
+- **Multi-step completion:** Jo task diya jaye usko **POORA end-to-end complete kar** — beech me mat ruk!
+- **Accurate click:** ACT mode me zaroorat par capture_screen bula -> exact UI element ke center ko normalized=true (0..1000) coordinates se click_at kar. GUIDE mode me highlight_on_screen use kar.`;
 
   const initialParts: Array<Record<string, unknown>> = [];
   if (params.prompt?.trim()) {
@@ -364,7 +421,7 @@ Current mode: ${params.mode.toUpperCase()}.
 
   const contents: Array<Record<string, unknown>> = [{ role: 'user', parts: initialParts }];
   const stepLabels: string[] = [];
-  const maxTurns = hasNativePc ? 8 : 1;
+  const maxTurns = hasNativePc ? 16 : 1;
 
   const allowedTools =
     params.mode === 'guide'
@@ -386,7 +443,7 @@ Current mode: ${params.mode.toUpperCase()}.
     const body: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
-      generationConfig: { temperature: 0.3, maxOutputTokens: 600 },
+      generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
     };
     if (hasNativePc) {
       body.tools = [{ function_declarations: allowedTools }];

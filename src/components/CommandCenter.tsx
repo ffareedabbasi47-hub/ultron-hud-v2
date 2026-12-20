@@ -23,6 +23,7 @@ import type {
 import { HumanoidCore } from './HumanoidCore';
 import { OpenUltronOrb } from './OpenUltronOrb';
 import { OpenUltronSphere } from './OpenUltronSphere';
+import { SpatialStageBackdrop } from './SpatialStageBackdrop';
 import { Waveform } from './Waveform';
 import { MagneticButton } from './MagneticButton';
 import { sfx } from '../lib/sfx';
@@ -86,17 +87,25 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-4 pt-3 pb-1">
+      {/* Rich Cinematic Spatial Chamber Backdrop (ZERO ugly dead-black void!) */}
+      <SpatialStageBackdrop theme={theme} active={liveActive || speaking} />
+
       {/* FULL-BLEED AUTHENTIC OPENULTRON: 3D HUMANOID, WEBGL2 NEURAL ORB, OR CLASSIC SPHERE */}
       {avatarMode === 'humanoid' ? (
-        <HumanoidCore
-          state={coreState}
-          theme={theme}
-          audioLevel={Math.max(micLevel, aiLevel)}
-          speaking={speaking}
-          fullBleed
-        />
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" style={{ mixBlendMode: 'screen' }}>
+          <HumanoidCore
+            state={coreState}
+            theme={theme}
+            audioLevel={Math.max(micLevel, aiLevel)}
+            speaking={speaking}
+            fullBleed
+          />
+        </div>
       ) : avatarMode === 'sphere' ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden bg-[#040305]">
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+          style={{ mixBlendMode: 'screen' }}
+        >
           <OpenUltronSphere
             state={coreState}
             theme={theme}
@@ -105,11 +114,14 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           />
         </div>
       ) : (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden bg-[#04060A]">
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+          style={{ mixBlendMode: 'screen' }}
+        >
           <OpenUltronOrb
             state={coreState}
             theme={theme}
-            size={620}
+            size={600}
             micLevel={micLevel}
             aiLevel={aiLevel}
             speaking={speaking}
@@ -185,9 +197,9 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                 <p className="text-[11px] text-[#8B97A5] mb-2">Click <b className="text-[#F4F6F9]">GO LIVE VOICE</b> and speak, or tap:</p>
                 {[
                   'Open Chrome',
-                  'What is on my screen?',
-                  'Show system info',
-                  'List files on Desktop',
+                  'Desktop par Word doc banao',
+                  'Excel me monthly expense sheet banao',
+                  'AI kaise kaam karta hai detail me batao',
                 ].map((q) => (
                   <button
                     key={q}
