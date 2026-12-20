@@ -202,6 +202,7 @@ function sendPet(payload, fromTool = false) {
 
 const CONNECTED_APP_URLS = {
   gmail: 'https://mail.google.com',
+  outlook: 'https://outlook.live.com/mail/0/',
   gcalendar: 'https://calendar.google.com',
   gdrive: 'https://drive.google.com',
   github: 'https://github.com',
@@ -780,8 +781,34 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       sendPet({ mode: 'working', status: 'Outlook…' }, true);
       yieldMainWindow();
       const res = await officeOutlook(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Outlook ok' : 'Outlook err' }, true);
-      return res;
+      if (res.ok) {
+        sendPet({ mode: 'done', status: 'Outlook ok' }, true);
+        return res;
+      }
+      // Smart fallback for Windows 11 "New Outlook" (olk.exe) where classic COM isn't available!
+      const olAct = String(args.action || 'list_inbox').toLowerCase();
+      let olUrl = 'https://outlook.live.com/mail/0/';
+      if (olAct === 'draft_email' || olAct === 'send_email') {
+        olUrl = `https://outlook.live.com/mail/0/deeplink/compose?to=${encodeURIComponent(String(args.to || ''))}&subject=${encodeURIComponent(String(args.subject || ''))}&body=${encodeURIComponent(String(args.body || ''))}`;
+      } else if (olAct === 'list_events' || olAct === 'create_event') {
+        olUrl = 'https://outlook.live.com/calendar/0/view/week';
+      }
+      const win = getOrOpenConnectedWin('outlook', olUrl, 'OUTLOOK');
+      if (olAct === 'list_inbox' || olAct === 'list_events') {
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => { if (!done) { done = true; resolve(); } };
+          win.webContents.once('did-finish-load', () => setTimeout(finish, 1100));
+          setTimeout(finish, 5000);
+        });
+        try {
+          const snap = await win.webContents.executeJavaScript(`({ title: document.title, url: location.href, text: (document.body.innerText || '').replace(/\\s+/g,' ').slice(0, 3200) })`);
+          sendPet({ mode: 'done', status: 'Outlook Web' }, true);
+          return { ok: true, app: 'Outlook Web', mode: 'signed-in-browser', ...snap };
+        } catch {}
+      }
+      sendPet({ mode: 'done', status: 'Outlook Web' }, true);
+      return { ok: true, app: 'Outlook Web', mode: 'signed-in-browser', opened: olUrl, note: 'Classic Outlook COM unavailable — opened Outlook Web on top!' };
     }
     case 'office_edit_word': {
       sendPet({ mode: 'working', status: 'Editing Word…' }, true);
@@ -884,23 +911,51 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
           const clicked = await win.webContents.executeJavaScript(`(() => {
             const q = ${targetTxt};
             if (!q) return { ok: false, error: 'target text required' };
-            const els = Array.from(document.querySelectorAll('button, a, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], tr, li, div[aria-label]'));
+            const els = Array.from(document.querySelectorAll('button, a, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="row"], tr, li, div[aria-label], span[title]'));
             let best = null;
             for (const el of els) {
               const r = el.getBoundingClientRect();
               if (r.width < 6 || r.height < 6) continue;
-              const txt = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).trim().toLowerCase();
+              const txt = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.getAttribute('data-tooltip') || '')).trim().toLowerCase();
               if (!txt) continue;
               if (txt === q) { best = el; break; }
               if (!best && txt.includes(q)) best = el;
             }
             if (!best) return { ok: false, error: 'Element not found: ' + q };
             best.scrollIntoView({ block: 'center' });
-            best.click();
-            return { ok: true, clicked: (best.innerText || best.getAttribute('aria-label') || '').trim().slice(0, 80) };
+            const r = best.getBoundingClientRect();
+            const evtInit = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+            for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+              try { best.dispatchEvent(new MouseEvent(type, evtInit)); } catch {}
+            }
+            try { best.click(); } catch {}
+            return { ok: true, clicked: (best.innerText || best.getAttribute('aria-label') || best.getAttribute('title') || '').trim().slice(0, 80) };
           })()`);
           sendPet({ mode: clicked.ok ? 'done' : 'error', status: clicked.ok ? `Clicked ${cid}` : 'Not found' }, true);
           return { connector: cid, ...clicked };
+        }
+        if (act === 'press_key') {
+          const keyName = String(payloadArgs.key || payloadArgs.keys || 'Enter');
+          win.webContents.sendInputEvent({ type: 'keyDown', keyCode: keyName });
+          win.webContents.sendInputEvent({ type: 'keyUp', keyCode: keyName });
+          sendPet({ mode: 'done', status: `Key ${keyName}` }, true);
+          return { ok: true, connector: cid, key: keyName };
+        }
+        if (act === 'list_elements') {
+          const els = await win.webContents.executeJavaScript(`(() => {
+            const out = [];
+            for (const el of document.querySelectorAll('button, a, input, textarea, [role="button"], [role="tab"], [contenteditable="true"]')) {
+              const r = el.getBoundingClientRect();
+              if (r.width < 10 || r.height < 10) continue;
+              const label = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || el.innerText || '').replace(/\\s+/g,' ').trim();
+              if (!label || label.length > 60) continue;
+              out.push({ tag: el.tagName.toLowerCase(), label });
+              if (out.length >= 40) break;
+            }
+            return out;
+          })()`);
+          sendPet({ mode: 'done', status: `Listed ${cid}` }, true);
+          return { ok: true, connector: cid, elements: els };
         }
         if (act === 'type' || (act === 'send_message' && !hasApiCred)) {
           const textVal = JSON.stringify(String(payloadArgs.text || payloadArgs.message || payloadArgs.query || ''));
@@ -982,6 +1037,34 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
     case 'windows_setting': {
       const act = String(args.action || '').toLowerCase();
       sendPet({ mode: 'working', status: act === 'close_all_windows' ? 'Closing all…' : act === 'app_close' ? `Closing ${String(args.value || '').slice(0, 8)}` : `Setting…` }, true);
+      if (act === 'close_all_windows' || act === 'close_all') {
+        let closedInternal = 0;
+        for (const [cid, w] of Array.from(connectedWindows.entries())) {
+          if (w && !w.isDestroyed()) { w.close(); closedInternal++; }
+          connectedWindows.delete(cid);
+        }
+        const ext = await pc.windowsSetting(args);
+        const totalClosed = closedInternal + (Number(ext.closedCount) || 0);
+        sendPet({ mode: 'done', status: `Closed ${totalClosed}` }, true);
+        return { ok: true, action: act, closedConnected: closedInternal, closedExternal: Number(ext.closedCount) || 0, totalClosed };
+      }
+      if (act === 'app_close') {
+        const needle = String(args.value || '').toLowerCase().trim();
+        let closedInternal = 0;
+        if (needle) {
+          for (const [cid, w] of Array.from(connectedWindows.entries())) {
+            const title = w && !w.isDestroyed() ? String(w.getTitle() || '').toLowerCase() : '';
+            if (cid.includes(needle) || needle.includes(cid) || (title && title.includes(needle))) {
+              if (w && !w.isDestroyed()) { w.close(); closedInternal++; }
+              connectedWindows.delete(cid);
+            }
+          }
+        }
+        if (closedInternal > 0) {
+          sendPet({ mode: 'done', status: `Closed ${needle}` }, true);
+          return { ok: true, closed: args.value, count: closedInternal, source: 'ultron-window' };
+        }
+      }
       if (act.endsWith('_open')) yieldMainWindow();
       const res = await pc.windowsSetting(args);
       sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Done' : 'Set err' }, true);

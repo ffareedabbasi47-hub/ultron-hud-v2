@@ -320,8 +320,8 @@ async function clickAt(x, y, button = 'left', isDouble = false, normalized = fal
     ? `$px = [int][math]::Round((${xv} / 1000.0) * [UInput]::GetSystemMetrics(0)); $py = [int][math]::Round((${yv} / 1000.0) * [UInput]::GetSystemMetrics(1));`
     : `$px = ${Math.round(xv)}; $py = ${Math.round(yv)};`;
   const clickSeq = isDouble
-    ? `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 15; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0); Start-Sleep -Milliseconds 20; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`
-    : `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 15; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`;
+    ? `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 110; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0); Start-Sleep -Milliseconds 30; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`
+    : `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 110; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`;
   const r = await runFast(`${pos} ${clickSeq}`);
   return { ok: r.ok, x: xv, y: yv, normalized, button, double: isDouble, error: r.error };
 }
@@ -477,10 +477,10 @@ function runPsTemp(script, timeoutMs = 15000) {
   });
 }
 
-async function uiElements({ windowName = '', query = '', maxItems = 45 } = {}) {
+async function uiElements({ windowName = '', query = '', maxItems = 80 } = {}) {
   const safeWin = String(windowName || '').replace(/'/g, "''");
   const safeQuery = String(query || '').toLowerCase().replace(/'/g, "''");
-  const limit = Math.max(5, Math.min(80, Number(maxItems) || 45));
+  const limit = Math.max(10, Math.min(120, Number(maxItems) || 80));
   const cmd = `$sw = [UInput]::GetSystemMetrics(0); $sh = [UInput]::GetSystemMetrics(1); if ($sw -le 0) { $sw = 1920 }; if ($sh -le 0) { $sh = 1080 }; $root = [System.Windows.Automation.AutomationElement]::RootElement; $targetWin = $null; if ('${safeWin}') { $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition); foreach ($w in $wins) { if ($w.Current.Name -like '*${safeWin}*') { $targetWin = $w; break } } }; if (-not $targetWin) { $fg = [UInput]::GetForegroundWindow(); if ($fg -ne [IntPtr]::Zero) { $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($fg) } }; if (-not $targetWin) { '[]' } else { $wantTypes = @('Button','CheckBox','RadioButton','TabItem','MenuItem','Hyperlink','Edit','ComboBox','ListItem','ToggleButton','SplitButton'); $all = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); $out = New-Object System.Collections.Generic.List[object]; $q = '${safeQuery}'; foreach ($el in $all) { if ($out.Count -ge ${limit}) { break }; try { $name = [string]$el.Current.Name; if (-not $name -or $name.Trim() -eq '') { continue }; $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', ''; if ($wantTypes -notcontains $ct) { continue }; if ($el.Current.IsOffscreen) { continue }; if ($q -and -not $name.ToLower().Contains($q)) { continue }; $rect = $el.Current.BoundingRectangle; if ($rect.Width -lt 4 -or $rect.Height -lt 4) { continue }; $cx = [int][Math]::Round($rect.Left + $rect.Width / 2); $cy = [int][Math]::Round($rect.Top + $rect.Height / 2); $nx = [int][Math]::Round(($cx / $sw) * 1000); $ny = [int][Math]::Round(($cy / $sh) * 1000); $out.Add([pscustomobject]@{ name = $name.Trim(); type = $ct; x = $cx; y = $cy; nx = $nx; ny = $ny }) } catch {} }; @{ window = [string]$targetWin.Current.Name; screenW = $sw; screenH = $sh; count = $out.Count; elements = $out } | ConvertTo-Json -Depth 4 -Compress }`;
   const r = await runFastValue(cmd, 9000);
   if (!r.ok || !r.value) return { ok: false, error: r.error || 'UI inspection failed' };

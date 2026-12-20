@@ -32,7 +32,7 @@ export const CONNECTOR_CATALOG: ConnectorMeta[] = [
   { id: 'ms-word', name: 'MS Word Studio', category: 'Native Desktop', description: 'Cover, TOC, watermark, tables & PDF.', builtIn: true, fields: [] },
   { id: 'ms-excel', name: 'MS Excel Studio', category: 'Native Desktop', description: 'Dashboards, formulas & charts.', builtIn: true, fields: [] },
   { id: 'ms-ppt', name: 'MS PowerPoint', category: 'Native Desktop', description: '16 gradient 16:9 slide layouts.', builtIn: true, fields: [] },
-  { id: 'ms-outlook', name: 'MS Outlook', category: 'Native Desktop', description: 'Local inbox, mail & calendar.', builtIn: true, fields: [] },
+  { id: 'ms-outlook', name: 'MS Outlook', category: 'Native Desktop', description: 'Local COM or Outlook Web fallback.', signInUrl: 'https://outlook.live.com/mail/0/', signInLabel: 'Sign in Outlook Web', fields: [] },
 
   {
     id: 'gmail',

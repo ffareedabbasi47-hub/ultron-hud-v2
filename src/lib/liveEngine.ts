@@ -274,7 +274,9 @@ Rules:
    - Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`): Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Webhook.
    - **STRICT NO-REPEAT:** Ek kaam ya sawaal ka jawab SIRF EK BAAR de — complete batane ke baad dobaara mat bol!
    - Confirm save ONLY when tool returns \`ok: true\` and exact \`path\`.
-5. **Full PC Control & Exact Clicking:** Settings badalne ke liye direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, \`app_close\`, etc.). Kisi button par click karne se pehle \`ui_elements\` se real button names dekho aur **\`click_element(name)\`** se 100% accurately click kar!`,
+5. **SKYDIVE THINK-SEE-CLICK-VERIFY:** Blind click mat kar! Pehle \`ui_elements(query)\` (ya connected app me \`connector_exec(list_elements / read_page)\`), phir exact button soch kar \`click_element(name)\` / \`connector_exec(click)\` call kar, aur important action (Send/Save/Toggle) ke baad verify kar!
+   - "All windows close" -> \`windows_setting(action: "close_all_windows")\`. Specific app -> \`windows_setting(action: "app_close", value: "<name>")\`.
+   - Settings -> direct \`windows_setting\`. Outlook COM fail ho to Outlook Web automatic khulega!`,
                 },
               ],
             },

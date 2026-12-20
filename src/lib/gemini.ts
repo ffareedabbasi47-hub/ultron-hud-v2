@@ -355,7 +355,7 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'connector_exec',
-    description: 'FULL LIVE CONTROL of ANY connected app (works inside 1-click signed-in browser sessions AND API tokens!): gmail, gcalendar, gdrive, github, notion, slack, discord, telegram, todoist, linear, whatsapp, spotify, chatgpt, weather, tavily, webhook. Actions: open, read_page (returns page text + buttons), click (target text/label), type (text + optional field + enter:true), search (query), scroll (delta), go_back, reload, navigate (url), compose_email / send_email (Gmail pre-filled compose; autoSend:true clicks Send!), send_message (types & sends in WhatsApp/Slack/Discord/Telegram!), create_event (Google Calendar template).',
+    description: 'FULL LIVE CONTROL of ANY connected app (signed-in browser sessions + API tokens!): gmail, outlook, gcalendar, gdrive, github, notion, slack, discord, telegram, todoist, linear, whatsapp, spotify, chatgpt, weather, tavily, webhook. Actions: open, list_elements (returns interactive buttons/inputs!), read_page (returns page text + buttons), click (full React pointer/mouse click by text/aria-label/tooltip), type (text + optional field + enter:true), press_key (Enter/Escape/Tab/ArrowDown), search (query), scroll (delta), go_back, reload, navigate (url), compose_email / send_email (Gmail pre-filled; autoSend:true clicks Send!), send_message (types & sends in WhatsApp/Slack/Discord/Telegram!), create_event (Google Calendar).',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -564,10 +564,12 @@ Core Rules:
    - **Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`):** Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Custom Webhook directly call kar jab configured ho.
    - **No Repeat Rule:** Ek kaam complete ho jaaye to SIRF EK BAAR crisp 3-4 line summary de — dobaara repeat mat kar!
    - **Save verification:** Sirf tool ke \`ok: true\` aur \`path\` dekh kar hi confirm kar ki file save hui. Error aaye to honestly bata aur fix try kar.
-5. **FULL PC CONTROL & EXACT BUTTON CLICKING (CRITICAL!):**
-   - **Windows Settings:** Direct \`windows_setting\` call kar (\`dark_mode\`, \`light_mode\`, \`brightness_set\`, \`volume_set\`, \`mute_toggle\`, \`bluetooth_open\`, \`wifi_open\`, \`display_open\`, \`sound_open\`, \`updates_open\`, \`apps_open\`, \`app_close\`, \`show_desktop\`, \`lock\`, etc.)!
-   - **Clicking Buttons:** Blind coordinate guess mat kar! Pehle \`ui_elements\` bula kar window ke asli buttons/toggles dekho, phir **\`click_element(name)\`** se 100% accurately click/toggle kar! (Sirf custom canvas/web games ke liye \`capture_screen\` + \`click_at(normalized=true)\` fallback use kar.)
-   - File/process/shell ke liye \`manage_file\`, \`focus_window\`, \`open_app\`, \`run_command\` use kar.
+5. **SKYDIVE-GRADE FULL PC & APP CONTROL (THINK -> SEE -> CLICK -> VERIFY!):**
+   - **Never blind-click!** Hamesha pehle **\`ui_elements(query)\`** (Windows apps) ya **\`connector_exec(list_elements / read_page)\`** (connected web apps) ya **\`capture_screen\`** bula kar exact button naam/position dekho!
+   - **Reason first:** Sahi button/input soch kar choose karo, duplicate header items avoid karo, aur exact **\`click_element(name)\`** / **\`connector_exec(click)\`** se click karo.
+   - **Verify:** Important click (Send, Save, Delete, Submit, Toggle) ke baad \`read_page\` / \`ui_elements\` se confirm karo ki kaam sach me ho gaya!
+   - **Close windows:** "All windows close kar" -> \`windows_setting(action: "close_all_windows")\` (ye ULTRON ke khole hue connected windows + external apps dono close karta hai!). Naam lekar bole to \`windows_setting(action: "app_close", value: "<name>")\`.
+   - **Windows Settings:** Direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, etc.)!
 6. **Speed:** Independent tools ek hi turn me parallel call kar!`;
 
   const initialParts: Array<Record<string, unknown>> = [];
