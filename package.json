@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.1.0",
-  "description": "ULTRON v6.1.0 — In-Place Live MS Office Editing (Zero Rebuild), Crash Auto-Recovery, ErrorBoundary, WebGL Guards, 30 FPS Pet & Fast Voice",
+  "version": "6.2.0",
+  "description": "ULTRON v6.2.0 — Clean Full-Sentence Mic Hearing, Auto-Updater from GitHub Releases, Simplified Settings & In-Place Office Editing",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

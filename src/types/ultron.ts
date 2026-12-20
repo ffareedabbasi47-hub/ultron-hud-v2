@@ -117,6 +117,19 @@ export interface NativeBridge {
   connectorTest?: (id: string) => Promise<{ ok: boolean; message: string }>;
   connectorSignIn?: (payload: { id: string; url: string; name: string }) => Promise<boolean>;
   connectorOpen?: (payload: { url: string; name: string }) => Promise<boolean>;
+  checkForUpdates?: () => Promise<Record<string, unknown> | null>;
+  installUpdate?: () => Promise<{ ok: boolean; error?: string }>;
+  getVersion?: () => Promise<string>;
+  onUpdateStatus?: (cb: (state: {
+    status: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'up-to-date' | 'error';
+    currentVersion: string;
+    latestVersion: string;
+    releaseUrl?: string;
+    percent: number;
+    receivedMB: number;
+    totalMB: number;
+    message: string;
+  }) => void) => () => void;
   saveApiKey: (key: string) => Promise<boolean>;
   loadApiKey: () => Promise<{ key: string; encrypted: boolean }>;
   captureScreen: (opts?: { hideSelf?: boolean }) => Promise<string | null>;

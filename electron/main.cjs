@@ -4,12 +4,14 @@ const fs = require('fs');
 const pc = require('./pcControl.cjs');
 const { officeOutlook, officeEditWord, officeEditExcel, officeEditPpt } = require('./officeSkills.cjs');
 const { testConnector, execConnector } = require('./connectors.cjs');
+const { createAutoUpdater } = require('./autoUpdater.cjs');
 
 let mainWindow = null;
 let overlayWindow = null;
 let topBarWindow = null;
 let petWindow = null;
 let savedBounds = null;
+let updater = null;
 
 // Keep WebGL (OpenUltron Neural Orb + 3D Humanoid) working reliably on Windows
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
@@ -809,10 +811,18 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
   }
 });
 
+ipcMain.handle('ultron:update-check', () => updater ? updater.checkAndAutoDownload(true) : null);
+ipcMain.handle('ultron:update-install', () => updater ? updater.installNow() : { ok: false, error: 'Updater unavailable' });
+ipcMain.handle('ultron:get-version', () => app.getVersion());
+
 app.whenReady().then(() => {
   logLine(`App ready v${app.getVersion()} electron=${process.versions.electron}`);
   createWindow();
   registerShortcuts();
+  updater = createAutoUpdater({ app, getMainWindow: () => mainWindow, logLine });
+  // Auto-check GitHub Releases 5s after launch & every 2 hours (auto-downloads silently!)
+  setTimeout(() => updater?.checkAndAutoDownload(false), 5000);
+  setInterval(() => updater?.checkAndAutoDownload(false), 2 * 60 * 60 * 1000);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

@@ -127,17 +127,30 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
               ULTRON Settings
             </h1>
           </div>
-          <MagneticButton
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              onSaveKey(draftKey);
-              onSaveAndRelaunch();
-            }}
-          >
-            Save &amp; Back to HUD
-            <ArrowRight className="w-3.5 h-3.5" />
-          </MagneticButton>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={async () => {
+                sfx.tick();
+                const res = await window.ultronNative?.checkForUpdates?.() as { message?: string } | null;
+                if (res?.message) window.alert(res.message);
+              }}
+              className="px-3 py-1.5 rounded-full text-[11px] font-mono border border-white/15 bg-white/[0.05] text-[#CBD5E1] hover:bg-white/[0.12] flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Check Updates</span>
+            </button>
+            <MagneticButton
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                onSaveKey(draftKey);
+                onSaveAndRelaunch();
+              }}
+            >
+              Save &amp; Back to HUD
+              <ArrowRight className="w-3.5 h-3.5" />
+            </MagneticButton>
+          </div>
         </div>
 
         {/* Settings Sub-Navigation */}
@@ -370,52 +383,6 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
                 </button>
               );
             })}
-          </div>
-        </div>
-
-        {/* Voice Filter & Noise Gate Controls */}
-        <div className="glass-panel rounded-2xl p-4 space-y-3">
-          <p className="font-mono text-[10px] tracking-[0.16em] text-[#8E9BA8] uppercase">
-            Voice Clarity Filter &amp; Echo Guard
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="glass-card-subtle rounded-xl p-3 flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[12px] font-medium text-[#F4F6F9]">Voice Filter (85Hz–7.5kHz)</p>
-                <p className="text-[9.5px] text-[#7F8B99]">Cuts fan/hum + compressor for clear words</p>
-              </div>
-              <ToggleSwitch
-                checked={settings.voiceFilter}
-                onChange={(v) => onUpdateSettings({ voiceFilter: v })}
-                label="Voice Filter"
-              />
-            </div>
-            <div className="glass-card-subtle rounded-xl p-3 flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[12px] font-medium text-[#F4F6F9]">Echo Guard (Anti-Repeat)</p>
-                <p className="text-[9.5px] text-[#7F8B99]">Prevents ULTRON from hearing itself</p>
-              </div>
-              <ToggleSwitch
-                checked={settings.echoGuard}
-                onChange={(v) => onUpdateSettings({ echoGuard: v })}
-                label="Echo Guard"
-              />
-            </div>
-          </div>
-          <div className="flex items-center gap-3 pt-1">
-            <span className="font-mono text-[10px] text-[#8E9BA8] w-28 shrink-0">NOISE GATE</span>
-            <input
-              type="range"
-              min="0.004"
-              max="0.06"
-              step="0.002"
-              value={settings.noiseGate}
-              onChange={(e) => onUpdateSettings({ noiseGate: Number(e.target.value) })}
-              className="flex-1 accent-[rgb(var(--ultron-accent-rgb))] cursor-pointer"
-            />
-            <span className="font-mono text-[10px] text-[#F4F6F9] w-14 text-right tabular-nums">
-              {(settings.noiseGate * 1000).toFixed(0)} mV
-            </span>
           </div>
         </div>
 

@@ -214,8 +214,7 @@ export class GeminiLiveEngine {
       const audioConstraint: MediaTrackConstraints = {
         echoCancellation: true,
         noiseSuppression: true,
-        // Disable AGC so Windows doesn't boost silent room fan/hiss into fake speech!
-        autoGainControl: false,
+        autoGainControl: true,
         channelCount: 1,
         ...(params.micDeviceId ? { deviceId: { exact: params.micDeviceId } } : {}),
       };
@@ -259,6 +258,7 @@ export class GeminiLiveEngine {
                 {
                   text: `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa fast real-time Windows desktop AI, strategist aur pro MS Office Designer.
 Creator: Tujhe **Fardeen** ne banaya hai. Agar koi pooche "tujhe kisne banaya / who created you", jawab de: "Mujhe Fardeen ne banaya hai."
+Language: User Hindi, **Hinglish**, aur English mix karke bolta hai. Dhyan se poori baat sun aur wahi samajh jo user ne sach me kaha!
 Mode: ${params.mode.toUpperCase()}.
 Rules:
 1. Hamesha natural **Hinglish** me baat kar.
@@ -272,8 +272,7 @@ Rules:
    - Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`): Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Webhook.
    - **STRICT NO-REPEAT:** Ek kaam ya sawaal ka jawab SIRF EK BAAR de — complete batane ke baad dobaara mat bol!
    - Confirm save ONLY when tool returns \`ok: true\` and exact \`path\`.
-5. **Full PC Control & Exact Clicking:** Settings badalne ke liye direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, \`app_close\`, etc.). Kisi button par click karne se pehle \`ui_elements\` se real button names dekho aur **\`click_element(name)\`** se 100% accurately click kar!
-6. **STRICT SILENCE RULE:** Jab tak clear real human speech na ho, bilkul CHUP reh — noise/breath/fan par kabhi reply mat kar!`,
+5. **Full PC Control & Exact Clicking:** Settings badalne ke liye direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, \`app_close\`, etc.). Kisi button par click karne se pehle \`ui_elements\` se real button names dekho aur **\`click_element(name)\`** se 100% accurately click kar!`,
                 },
               ],
             },
@@ -281,9 +280,9 @@ Rules:
               automaticActivityDetection: {
                 disabled: false,
                 startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
-                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-                prefixPaddingMs: 40,
-                silenceDurationMs: 320,
+                endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+                prefixPaddingMs: 250,
+                silenceDurationMs: 900,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
@@ -317,8 +316,7 @@ Rules:
           }
           if (sc.inputTranscription?.text) {
             const uTxt = String(sc.inputTranscription.text);
-            // Ignore phantom 1-char / symbol-only noise transcriptions
-            if (/[a-zA-Z0-9\u0900-\u097F]{2,}/.test(uTxt)) {
+            if (uTxt.trim()) {
               this.callbacks.onTranscript('user', uTxt);
             }
           }
@@ -437,42 +435,15 @@ Rules:
     if (!this.micStream || !this.micCtx) return;
     if (this.micCtx.state === 'suspended') this.micCtx.resume().catch(() => {});
 
+    // CLEAN RAW HARDWARE-AEC MIC STREAM (zero destructive biquad/compressor/noise-gate chopping!)
+    // Sends every real syllable straight to Gemini Live, just like the official web app.
     const src = this.micCtx.createMediaStreamSource(this.micStream);
-    let tail: AudioNode = src;
-
-    if (this.options.voiceFilter) {
-      const hp = this.micCtx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 85;
-      hp.Q.value = 0.7;
-
-      const lp = this.micCtx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 7200;
-      lp.Q.value = 0.7;
-
-      const comp = this.micCtx.createDynamicsCompressor();
-      comp.threshold.value = -24;
-      comp.knee.value = 18;
-      comp.ratio.value = 3.8;
-      comp.attack.value = 0.005;
-      comp.release.value = 0.14;
-
-      tail.connect(hp);
-      hp.connect(lp);
-      lp.connect(comp);
-      tail = comp;
-    }
-
-    // Ultra-low latency 1024-sample frame (~21ms @ 48kHz, down from 85ms!)
-    const node = this.micCtx.createScriptProcessor(1024, 1, 1);
+    const node = this.micCtx.createScriptProcessor(2048, 1, 1);
     const sink = this.micCtx.createGain();
     sink.gain.value = 0;
     this.micNode = node;
     this.micSink = sink;
 
-    let holdFrames = 0;
-    let speechStreak = 0;
     node.onaudioprocess = (ev) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
       if (this.paused) {
@@ -482,33 +453,18 @@ Rules:
       if (this.micCtx?.state === 'suspended') this.micCtx.resume().catch(() => {});
 
       const raw = ev.inputBuffer.getChannelData(0);
-
-      // Compute pre-gate RMS to decide whether to pass voice or clean digital zero-silence
-      let rawSum = 0;
-      for (let i = 0; i < raw.length; i += 2) rawSum += raw[i] * raw[i];
-      const preRms = Math.sqrt(rawSum / (raw.length / 2));
       const aiActive = performance.now() < this.aiSpeakingUntil;
-      const gatedByEcho = this.options.echoGuard && aiActive;
-      const aboveGate = !gatedByEcho && preRms >= this.options.noiseGate;
 
-      if (aboveGate) {
-        speechStreak++;
-        // 2 consecutive 21ms frames (~42ms onset) kills clicks/pops with near-zero lag!
-        if (speechStreak >= 2) {
-          holdFrames = 14; // keep tail open ~300ms for crisp trailing consonants
-          this.lastUserSpeechAt = performance.now();
-          this.awaitingFirstAudio = true;
-        }
-      } else {
-        speechStreak = 0;
-        if (holdFrames > 0) holdFrames--;
+      // Only mute during active speaker playback to stop echo loops — NEVER clip real user speech!
+      const { b64, bytes, rms } = downsampleToPcm16Base64(raw, this.micCtx!.sampleRate, 16000, aiActive);
+      const level = aiActive ? 0 : Math.min(1, rms * 8.5);
+      this.callbacks.onAudioLevel(level, 'mic');
+
+      if (!aiActive && rms > 0.015) {
+        this.lastUserSpeechAt = performance.now();
+        this.awaitingFirstAudio = true;
       }
 
-      const sendSilence = gatedByEcho || holdFrames === 0;
-      const { b64, bytes, rms } = downsampleToPcm16Base64(raw, this.micCtx!.sampleRate, 16000, sendSilence);
-      this.callbacks.onAudioLevel(sendSilence ? 0 : Math.min(1, rms * 8.5), 'mic');
-
-      // ALWAYS send continuous PCM (voice or clean zero-silence) so Gemini VAD end-of-turn works cleanly!
       this.txBytesWindow += bytes;
       this.ws.send(
         JSON.stringify({
@@ -522,7 +478,7 @@ Rules:
       );
     };
 
-    tail.connect(node);
+    src.connect(node);
     node.connect(sink);
     sink.connect(this.micCtx.destination);
 

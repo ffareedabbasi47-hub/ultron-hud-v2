@@ -17,6 +17,7 @@ import { CommandDock } from './components/CommandDock';
 import { CommandCenter } from './components/CommandCenter';
 import { GeminiSettingsView } from './components/GeminiSettings';
 import { MiniCompanion } from './components/MiniCompanion';
+import { UpdateBanner, type UpdateState } from './components/UpdateBanner';
 import { fetchLiveGeminiModels, runAutonomousUltron, testGeminiConnection } from './lib/gemini';
 import { GeminiLiveEngine } from './lib/liveEngine';
 import { loadGeminiKey, saveGeminiKey } from './lib/keyVault';
@@ -95,6 +96,18 @@ export default function App() {
   settingsRef.current = settings;
 
   const [toast, setToast] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+
+  useEffect(() => {
+    if (!window.ultronNative?.onUpdateStatus) return;
+    return window.ultronNative.onUpdateStatus((st) => {
+      setUpdateState(st);
+      if (st.status === 'available' || st.status === 'downloading' || st.status === 'ready') {
+        setUpdateDismissed(false);
+      }
+    });
+  }, []);
   const pushToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
@@ -802,6 +815,15 @@ export default function App() {
           busy={busy}
         />
       )}
+
+      <UpdateBanner
+        update={updateState}
+        dismissed={updateDismissed}
+        onDismiss={() => setUpdateDismissed(true)}
+        onInstall={() => {
+          window.ultronNative?.installUpdate?.();
+        }}
+      />
     </div>
   );
 }

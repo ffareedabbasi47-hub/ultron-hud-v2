@@ -25,6 +25,14 @@ contextBridge.exposeInMainWorld('ultronNative', {
   connectorTest: (id) => ipcRenderer.invoke('ultron:connectors-test', id),
   connectorSignIn: (payload) => ipcRenderer.invoke('ultron:connector-signin', payload),
   connectorOpen: (payload) => ipcRenderer.invoke('ultron:connector-open', payload),
+  checkForUpdates: () => ipcRenderer.invoke('ultron:update-check'),
+  installUpdate: () => ipcRenderer.invoke('ultron:update-install'),
+  getVersion: () => ipcRenderer.invoke('ultron:get-version'),
+  onUpdateStatus: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('ultron:update-status', handler);
+    return () => ipcRenderer.removeListener('ultron:update-status', handler);
+  },
   saveApiKey: (key) => ipcRenderer.invoke('ultron:vault-save-key', key),
   loadApiKey: () => ipcRenderer.invoke('ultron:vault-load-key'),
   captureScreen: (opts) => ipcRenderer.invoke('ultron:capture-screen', opts),
