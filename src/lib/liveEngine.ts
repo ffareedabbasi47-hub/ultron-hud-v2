@@ -33,38 +33,42 @@ export async function listMicrophones(): Promise<MicDeviceInfo[]> {
 }
 
 /**
- * Anti-aliasing boxcar downsampler (e.g. 48kHz -> 16kHz).
- * When `muted` is true (below noise gate or during Echo Guard), encodes CLEAN ZERO SILENCE
- * instead of skipping the packet — Gemini Live VAD REQUIRES continuous audio frames to
- * accurately detect end-of-turn and NEVER repeat the previous question!
+ * Clean linear PCM16 encoder with native 16kHz fast path (zero aliasing, zero tanh fuzz!).
+ * Only uses adaptive linear gain (`gain`) so quiet speech stays crystal-clear without
+ * distorting loud vowels or blowing up silent room hiss into fake invented words.
  */
-function downsampleToPcm16Base64(
+function encodePcm16Base64(
   input: Float32Array,
   inputRate: number,
-  targetRate = 16000,
+  gain = 1,
   sendSilence = false
 ): { b64: string; bytes: number; rms: number } {
-  const ratio = inputRate / targetRate;
-  const outLen = Math.max(1, Math.floor(input.length / ratio));
-  const buffer = new ArrayBuffer(outLen * 2);
-  const view = new DataView(buffer);
-
-  let sumSq = 0;
-  for (let i = 0; i < outLen; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
-    let acc = 0;
-    let count = 0;
-    for (let j = start; j < end; j++) {
-      acc += input[j];
-      count++;
+  const targetRate = 16000;
+  let outSamples: Float32Array;
+  if (Math.abs(inputRate - targetRate) < 1) {
+    outSamples = input;
+  } else {
+    // Fallback linear-interpolation resampler (cleaner than boxcar averaging!)
+    const ratio = inputRate / targetRate;
+    const outLen = Math.max(1, Math.floor(input.length / ratio));
+    outSamples = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = input[idx] || 0;
+      const s1 = input[Math.min(input.length - 1, idx + 1)] || s0;
+      outSamples[i] = s0 + (s1 - s0) * frac;
     }
-    const rawSample = count > 0 ? acc / count : input[start] || 0;
-    // Clean transparent 2.6x preamp boost + soft-limiter so normal quiet speech comes through loud & crisp (zero hard clipping!)
-    const boosted = rawSample * 2.6;
-    const clamped = Math.max(-1, Math.min(1, Math.tanh(boosted)));
-    sumSq += clamped * clamped;
-    view.setInt16(i * 2, sendSilence ? 0 : clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+  }
+
+  const buffer = new ArrayBuffer(outSamples.length * 2);
+  const view = new DataView(buffer);
+  let sumSq = 0;
+  for (let i = 0; i < outSamples.length; i++) {
+    const val = Math.max(-1, Math.min(1, outSamples[i] * gain));
+    sumSq += val * val;
+    view.setInt16(i * 2, sendSilence ? 0 : val < 0 ? val * 0x8000 : val * 0x7fff, true);
   }
 
   const bytes = new Uint8Array(buffer);
@@ -73,7 +77,7 @@ function downsampleToPcm16Base64(
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  return { b64: btoa(binary), bytes: bytes.byteLength, rms: Math.sqrt(sumSq / outLen) };
+  return { b64: btoa(binary), bytes: bytes.byteLength, rms: Math.sqrt(sumSq / outSamples.length) };
 }
 
 function base64ToFloat32Pcm24(base64: string): Float32Array {
@@ -225,7 +229,12 @@ export class GeminiLiveEngine {
         ...(params.micDeviceId ? { deviceId: { exact: params.micDeviceId } } : {}),
       };
       this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
-      this.micCtx = new AudioContext();
+      // Request native 16kHz AudioContext so Chromium's C++ polyphase resampler delivers studio-clean speech!
+      try {
+        this.micCtx = new AudioContext({ sampleRate: 16000 });
+      } catch {
+        this.micCtx = new AudioContext();
+      }
       await this.micCtx.resume();
     } catch (err) {
       this.cleanupMedia();
@@ -264,7 +273,7 @@ export class GeminiLiveEngine {
                 {
                   text: `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa fast real-time Windows desktop AI, strategist aur pro MS Office Designer.
 Creator: Tujhe **Fardeen** ne banaya hai. Agar koi pooche "tujhe kisne banaya / who created you", jawab de: "Mujhe Fardeen ne banaya hai."
-Language: User Hindi, **Hinglish**, aur English mix karke bolta hai. Dhyan se poori baat sun aur wahi samajh jo user ne sach me kaha!
+Language: User Hindi, **Hinglish**, aur English mix karke bolta hai. Sirf wahi exact words samajh jo user ne sach me bole — kabhi bhi apne hisaab se naya sentence invent ya hallucinate mat kar! Agar aawaz bahut halki/unclear ho, to andaza lagane ke bajaye politely ek line me repeat karne ko bol.
 Mode: ${params.mode.toUpperCase()}.
 Rules:
 1. Hamesha natural **Hinglish** me baat kar.
@@ -288,10 +297,10 @@ Rules:
             realtimeInputConfig: {
               automaticActivityDetection: {
                 disabled: false,
-                startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+                startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
                 endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                prefixPaddingMs: 180,
-                silenceDurationMs: 550,
+                prefixPaddingMs: 300,
+                silenceDurationMs: 700,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
@@ -444,14 +453,16 @@ Rules:
     if (!this.micStream || !this.micCtx) return;
     if (this.micCtx.state === 'suspended') this.micCtx.resume().catch(() => {});
 
-    // CLEAN RAW HARDWARE-AEC MIC STREAM (zero destructive biquad/compressor/noise-gate chopping!)
-    // Sends every real syllable straight to Gemini Live, just like the official web app.
+    // Native 16kHz WebAudio stream + adaptive LINEAR whisper-safe gain (ZERO tanh fuzz, ZERO noise amplification!)
     const src = this.micCtx.createMediaStreamSource(this.micStream);
-    const node = this.micCtx.createScriptProcessor(2048, 1, 1);
+    const bufSize = this.micCtx.sampleRate <= 24000 ? 1024 : 2048;
+    const node = this.micCtx.createScriptProcessor(bufSize, 1, 1);
     const sink = this.micCtx.createGain();
     sink.gain.value = 0;
     this.micNode = node;
     this.micSink = sink;
+
+    let smoothGain = 1.0;
 
     node.onaudioprocess = (ev) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
@@ -464,12 +475,35 @@ Rules:
       const raw = ev.inputBuffer.getChannelData(0);
       const aiActive = performance.now() < this.aiSpeakingUntil;
 
-      // Only mute during active speaker playback to stop echo loops — NEVER clip real user speech!
-      const { b64, bytes, rms } = downsampleToPcm16Base64(raw, this.micCtx!.sampleRate, 16000, aiActive);
-      const level = aiActive ? 0 : Math.min(1, rms * 8.5);
+      // Measure raw RMS & peak to compute distortion-free linear gain
+      let rawSum = 0;
+      let peak = 0;
+      for (let i = 0; i < raw.length; i++) {
+        const s = Math.abs(raw[i]);
+        rawSum += raw[i] * raw[i];
+        if (s > peak) peak = s;
+      }
+      const rawRms = Math.sqrt(rawSum / raw.length);
+
+      // Adaptive linear gain:
+      // - During pure room silence (rawRms < 0.0025): stay at 1.0x so fan/hiss is NOT blown up into fake words!
+      // - During soft/quiet speech (0.0025 <= rawRms < 0.09): gently boost linearly up to 3.5x (peak-capped at 0.85)!
+      // - During normal/loud speech: smoothly back off toward 1.0x (ZERO distortion!).
+      let targetGain = 1.0;
+      if (rawRms >= 0.0025 && rawRms < 0.09) {
+        targetGain = Math.min(3.5, 0.11 / rawRms);
+      }
+      if (peak > 0.001) {
+        targetGain = Math.min(targetGain, 0.85 / peak);
+      }
+      targetGain = Math.max(1.0, targetGain);
+      smoothGain += (targetGain - smoothGain) * (targetGain < smoothGain ? 0.45 : 0.12);
+
+      const { b64, bytes, rms } = encodePcm16Base64(raw, this.micCtx!.sampleRate, smoothGain, aiActive);
+      const level = aiActive ? 0 : Math.min(1, rms * 8.0);
       this.callbacks.onAudioLevel(level, 'mic');
 
-      if (!aiActive && rms > 0.006) {
+      if (!aiActive && rawRms > 0.0035) {
         this.lastUserSpeechAt = performance.now();
         this.awaitingFirstAudio = true;
       }
