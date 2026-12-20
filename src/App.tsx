@@ -15,19 +15,14 @@ import type {
 import { TitleBar } from './components/TitleBar';
 import { CommandDock } from './components/CommandDock';
 import { CommandCenter } from './components/CommandCenter';
-import { SkydiveOverlay } from './components/SkydiveOverlay';
 import { GeminiSettingsView } from './components/GeminiSettings';
-import { DesignSystem } from './components/DesignSystem';
 import { MiniCompanion } from './components/MiniCompanion';
 import { fetchLiveGeminiModels, runAutonomousUltron, testGeminiConnection } from './lib/gemini';
 import { GeminiLiveEngine } from './lib/liveEngine';
-import { GeminiVoiceRecorder } from './lib/audioRecorder';
 import { loadGeminiKey, saveGeminiKey } from './lib/keyVault';
 import { getThemePalette } from './lib/themes';
 import { setSfxEnabled, sfx } from './lib/sfx';
 import { parseVoiceControlAction, speakOutLoud, stopSpeaking } from './lib/voice';
-
-const STATE_CYCLE: CoreState[] = ['idle', 'listening', 'watching', 'executing', 'approval'];
 
 function nowStamp() {
   return new Date().toTimeString().slice(0, 8);
@@ -36,6 +31,7 @@ function nowStamp() {
 const DEFAULT_SETTINGS: GeminiSettings = {
   model: 'gemini-3.8-flash',
   liveModel: 'gemini-live-1',
+  micDeviceId: '',
   liveScreenVision: true,
   cursorControl: true,
   voiceInterrupt: true,
@@ -44,7 +40,7 @@ const DEFAULT_SETTINGS: GeminiSettings = {
   autoSkydive: true,
   soundEffects: true,
   theme: 'crimson',
-  avatarMode: 'humanoid',
+  avatarMode: 'orb', // Authentic OpenUltron 100k-grain WebGL2 Neural Orb!
   alwaysOnTop: false,
 };
 
@@ -66,7 +62,7 @@ export default function App() {
 
   const [settings, setSettings] = useState<GeminiSettings>(() => {
     try {
-      const saved = window.localStorage.getItem('ultron.settings.v6');
+      const saved = window.localStorage.getItem('ultron.settings.v7');
       return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
@@ -78,23 +74,29 @@ export default function App() {
   const [encrypted, setEncrypted] = useState(false);
   const [apiConnected, setApiConnected] = useState(false);
   const [latencyMs, setLatencyMs] = useState(0);
-  const [statusMessage, setStatusMessage] = useState('Paste your Gemini API key to activate Live Voice & PC control.');
+  const [statusMessage, setStatusMessage] = useState('Paste your Gemini API key and click Test & Fetch Models.');
   const [testing, setTesting] = useState(false);
 
-  // Real-time Gemini Live WebSocket state
+  // Real-time Gemini Live state + proof-of-mic TX KB/s
   const [liveActive, setLiveActive] = useState(false);
   const [liveDetail, setLiveDetail] = useState('');
-  const [isListening, setIsListening] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [aiLevel, setAiLevel] = useState(0);
+  const [micTxKbps, setMicTxKbps] = useState(0);
   const [speaking, setSpeaking] = useState(false);
-  const [audioLevel, setAudioLevel] = useState(0);
 
   const liveEngineRef = useRef<GeminiLiveEngine | null>(null);
-  const recorderRef = useRef<GeminiVoiceRecorder | null>(null);
   const abortAgentRef = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  // Load persisted key & auto-fetch REAL live + bidi models
+  // Toast micro-interaction feedback
+  const [toast, setToast] = useState<string | null>(null);
+  const pushToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
+  }, []);
+
   useEffect(() => {
     loadGeminiKey().then(async (res) => {
       setApiKey(res.key);
@@ -108,20 +110,18 @@ export default function App() {
           setSettings((prev) => ({
             ...prev,
             model: models.some((m) => m.id === prev.model) ? prev.model : models[0]?.id || prev.model,
-            liveModel: wsModels.some((m) => m.id === prev.liveModel)
-              ? prev.liveModel
-              : wsModels[0]?.id || prev.liveModel,
+            liveModel: wsModels.some((m) => m.id === prev.liveModel) ? prev.liveModel : wsModels[0]?.id || prev.liveModel,
           }));
           if (models.length || wsModels.length) {
             setApiConnected(true);
             setStatusMessage(
               wsModels.length
                 ? `Live Voice ready (${wsModels[0].id}) • ${models.length} text models`
-                : `${models.length} active Gemini models loaded`
+                : `${models.length} models loaded`
             );
           }
         } catch (err) {
-          setStatusMessage(err instanceof Error ? err.message : 'Key loaded. Click Test Connection.');
+          setStatusMessage(err instanceof Error ? err.message : 'Key loaded. Click Test & Fetch Models.');
         }
       }
     });
@@ -130,7 +130,6 @@ export default function App() {
     };
   }, []);
 
-  // Poll real Windows hardware telemetry & active windows every 4s
   useEffect(() => {
     if (!window.ultronNative?.getTelemetry) return;
     let mounted = true;
@@ -155,7 +154,7 @@ export default function App() {
     setSfxEnabled(settings.soundEffects);
     window.ultronNative?.setAlwaysOnTop?.(settings.alwaysOnTop);
     try {
-      window.localStorage.setItem('ultron.settings.v6', JSON.stringify(settings));
+      window.localStorage.setItem('ultron.settings.v7', JSON.stringify(settings));
     } catch {
       // ignore
     }
@@ -165,6 +164,19 @@ export default function App() {
     setMiniMode(nextMini);
     window.ultronNative?.setMiniMode?.(nextMini);
   }, []);
+
+  const toggleDesktopOverlay = useCallback(async () => {
+    const next = !overlayActive;
+    setOverlayActive(next);
+    const pal = getThemePalette(settingsRef.current.theme);
+    await window.ultronNative?.updateOverlay?.({
+      active: next,
+      accent: pal.primaryHex,
+      status: next ? 'ULTRON LIVE OVERLAY' : '',
+    });
+    pushToast(next ? 'Laptop overlay enabled (click-through)' : 'Laptop overlay hidden');
+    sfx.tick();
+  }, [overlayActive, pushToast]);
 
   const triggerAutoSkydive = useCallback(
     (statusLabel: string) => {
@@ -192,18 +204,6 @@ export default function App() {
     [settings.voiceReplyTts]
   );
 
-  const toggleDesktopOverlay = useCallback(async () => {
-    const next = !overlayActive;
-    setOverlayActive(next);
-    const pal = getThemePalette(settings.theme);
-    await window.ultronNative?.updateOverlay?.({
-      active: next,
-      accent: pal.primaryHex,
-      status: next ? 'ULTRON SKYDIVE LIVE' : '',
-    });
-    sfx.tick();
-  }, [overlayActive, settings.theme]);
-
   const handleCaptureFrame = useCallback(async () => {
     setCoreState('watching');
     if (window.ultronNative?.captureScreen) {
@@ -211,31 +211,14 @@ export default function App() {
       if (shot) {
         setScreenPreview(shot);
         sfx.stepDone();
+        pushToast('Screen frame captured');
         setCoreState('idle');
         return shot;
       }
     }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      const track = stream.getVideoTracks()[0];
-      const video = document.createElement('video');
-      video.srcObject = stream;
-      await video.play();
-      const canvas = document.createElement('canvas');
-      canvas.width = 1280;
-      canvas.height = 720;
-      canvas.getContext('2d')?.drawImage(video, 0, 0, 1280, 720);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-      setScreenPreview(dataUrl);
-      track.stop();
-      sfx.stepDone();
-      setCoreState('idle');
-      return dataUrl;
-    } catch {
-      setCoreState('idle');
-      return null;
-    }
-  }, []);
+    setCoreState('idle');
+    return null;
+  }, [pushToast]);
 
   const handleKillSwitch = useCallback(() => {
     abortAgentRef.current = true;
@@ -246,25 +229,25 @@ export default function App() {
     liveEngineRef.current = null;
     setLiveActive(false);
     setLiveDetail('');
-    recorderRef.current?.cancel();
-    recorderRef.current = null;
-    setIsListening(false);
-    setAudioLevel(0);
+    setMicLevel(0);
+    setAiLevel(0);
+    setMicTxKbps(0);
     setBusy(false);
     setOverlayActive(false);
     window.ultronNative?.updateOverlay?.({ active: false });
     setCoreState('idle');
-  }, []);
+    pushToast('Stopped');
+  }, [pushToast]);
 
-  // ONE-CLICK REAL-TIME FULL-DUPLEX VOICE SESSION (Gemini Live WebSocket!)
   const toggleLiveVoice = useCallback(async () => {
     if (liveActive || liveEngineRef.current?.isActive) {
       liveEngineRef.current?.disconnect();
       liveEngineRef.current = null;
       setLiveActive(false);
-      setIsListening(false);
       setSpeaking(false);
-      setAudioLevel(0);
+      setMicLevel(0);
+      setAiLevel(0);
+      setMicTxKbps(0);
       setLiveDetail('');
       setCoreState('idle');
       sfx.listenStop();
@@ -273,7 +256,7 @@ export default function App() {
 
     if (!apiKey.trim()) {
       setActiveView('settings');
-      setStatusMessage('Paste your Gemini API key first to start Live Voice.');
+      pushToast('Add your Gemini API key first');
       return;
     }
 
@@ -289,23 +272,16 @@ export default function App() {
           setCoreState('watching');
         } else if (st === 'listening') {
           setLiveActive(true);
-          setIsListening(true);
           setSpeaking(false);
           setCoreState('listening');
         } else if (st === 'speaking') {
           setLiveActive(true);
           setSpeaking(true);
           setCoreState('executing');
-        } else if (st === 'error') {
+        } else {
           setLiveActive(false);
-          setIsListening(false);
           setSpeaking(false);
-          setCoreState('idle');
-        } else if (st === 'disconnected') {
-          setLiveActive(false);
-          setIsListening(false);
-          setSpeaking(false);
-          setCoreState('idle');
+          setCoreState(st === 'error' ? 'approval' : 'idle');
         }
       },
       onTranscript: (role, text) => {
@@ -318,7 +294,11 @@ export default function App() {
           return [...prev, { id: `${role}-${Date.now()}`, role, text, timestamp: nowStamp(), mode }];
         });
       },
-      onAudioLevel: (level) => setAudioLevel(level),
+      onAudioLevel: (level, source) => {
+        if (source === 'mic') setMicLevel(level);
+        else setAiLevel(level);
+      },
+      onMicTx: (kbps) => setMicTxKbps(kbps),
       onLatency: (ms) => setLatencyMs(ms),
       onToolStep: (step) => {
         setSteps((prev) => {
@@ -328,7 +308,7 @@ export default function App() {
               {
                 id: `ls-${Date.now()}-${prev.length}`,
                 label: step.tool,
-                detail: Object.values(step.args).slice(0, 2).join(' • ') || 'Live executing',
+                detail: Object.values(step.args).slice(0, 2).join(' • ') || 'Running',
                 status: 'active',
               },
             ];
@@ -339,7 +319,7 @@ export default function App() {
               copy[i] = {
                 ...copy[i],
                 status: step.result.ok === false ? 'blocked' : 'done',
-                detail: step.result.ok === false ? String(step.result.error || 'Error') : 'Done live',
+                detail: step.result.ok === false ? String(step.result.error || 'Error') : 'Done',
               };
               break;
             }
@@ -350,10 +330,9 @@ export default function App() {
           return copy;
         });
       },
-      onAutoSkydive: (tool) => {
-        triggerAutoSkydive(`SKYDIVE • ${tool.toUpperCase()}`);
-      },
+      onAutoSkydive: (tool) => triggerAutoSkydive(`ULTRON • ${tool.toUpperCase()}`),
       onError: (errMsg) => {
+        pushToast(errMsg);
         setMessages((prev) => [
           ...prev,
           { id: `err-${Date.now()}`, role: 'ultron', text: `Live Voice: ${errMsg}`, timestamp: nowStamp() },
@@ -367,8 +346,9 @@ export default function App() {
       model: chosenLiveModel,
       mode,
       streamScreen: settings.liveScreenVision,
+      micDeviceId: settings.micDeviceId || undefined,
     });
-  }, [apiKey, bidiModels, liveActive, mode, settings.liveModel, settings.liveScreenVision, triggerAutoSkydive]);
+  }, [apiKey, bidiModels, liveActive, mode, pushToast, settings.liveModel, settings.liveScreenVision, settings.micDeviceId, triggerAutoSkydive]);
 
   const applyVoiceControl = useCallback(
     (transcript: string): boolean => {
@@ -376,23 +356,32 @@ export default function App() {
       if (!action) return false;
       if (action.type === 'theme') {
         setSettings((s) => ({ ...s, theme: action.theme }));
+        pushToast(`Theme: ${getThemePalette(action.theme).name}`);
         sfx.tick();
         return true;
       }
       if (action.type === 'avatar') {
         setSettings((s) => ({ ...s, avatarMode: action.avatar }));
+        pushToast(action.avatar === 'orb' ? 'Neural Orb active' : '3D Humanoid active');
         sfx.tick();
+        return true;
+      }
+      if (action.type === 'overlay') {
+        setOverlayActive(action.active);
+        window.ultronNative?.updateOverlay?.({
+          active: action.active,
+          accent: getThemePalette(settingsRef.current.theme).primaryHex,
+          status: action.active ? 'ULTRON LIVE OVERLAY' : '',
+        });
         return true;
       }
       if (action.type === 'view') {
         setActiveView(action.view);
         setMini(false);
-        sfx.tick();
         return true;
       }
       if (action.type === 'mini') {
         setMini(action.mini);
-        sfx.tick();
         return true;
       }
       if (action.type === 'mode') {
@@ -402,36 +391,29 @@ export default function App() {
       }
       return false;
     },
-    [setMini]
+    [pushToast, setMini]
   );
 
-  const runAgentRequest = useCallback(
-    async (opts: { prompt?: string; audioBase64?: string; audioMime?: string }) => {
-      // If Live WebSocket is already active and user typed text, push it straight into the LIVE stream (instant ~0.2s)!
-      if (opts.prompt && liveEngineRef.current?.isActive && !applyVoiceControl(opts.prompt)) {
-        liveEngineRef.current.sendText(opts.prompt);
+  const runPrompt = useCallback(
+    async (rawPrompt: string) => {
+      const prompt = rawPrompt.trim();
+      if (!prompt) return;
+
+      if (applyVoiceControl(prompt)) {
+        setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: prompt, timestamp: nowStamp(), mode }]);
         return;
       }
 
-      const labelText = opts.prompt?.trim() || 'Voice command';
+      if (liveEngineRef.current?.isActive) {
+        liveEngineRef.current.sendText(prompt);
+        return;
+      }
+
       if (busy) return;
+      setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: prompt, timestamp: nowStamp(), mode }]);
 
-      if (opts.prompt && applyVoiceControl(opts.prompt)) {
-        setMessages((prev) => [
-          ...prev,
-          { id: `u-${Date.now()}`, role: 'user', text: opts.prompt!, timestamp: nowStamp(), mode },
-          { id: `c-${Date.now() + 1}`, role: 'ultron', text: `Applied: "${opts.prompt}".`, timestamp: nowStamp(), mode },
-        ]);
-        return;
-      }
-
-      setMessages((prev) => [
-        ...prev,
-        { id: `u-${Date.now()}`, role: 'user', text: opts.audioBase64 ? '🎙 Voice command' : labelText, timestamp: nowStamp(), mode },
-      ]);
-
-      if (!apiKey.trim() && opts.prompt && window.ultronNative?.pcExec && /^open\s+(.+)/i.test(opts.prompt)) {
-        const target = opts.prompt.replace(/^open\s+/i, '').trim();
+      if (!apiKey.trim() && window.ultronNative?.pcExec && /^open\s+(.+)/i.test(prompt)) {
+        const target = prompt.replace(/^open\s+/i, '').trim();
         triggerAutoSkydive(`OPENING ${target.toUpperCase()}`);
         const r = await window.ultronNative.pcExec('open_app', { target });
         const reply = r.ok ? `Opened ${target}.` : `Could not open ${target}.`;
@@ -442,7 +424,7 @@ export default function App() {
 
       if (!apiKey.trim()) {
         setActiveView('settings');
-        setStatusMessage('Paste your Gemini API key in the Gemini tab to start.');
+        pushToast('Paste your Gemini API key first');
         return;
       }
 
@@ -453,28 +435,25 @@ export default function App() {
       try {
         const wantsScreen = Boolean(
           settings.liveScreenVision &&
-            opts.prompt &&
-            /\b(screen|dekho|highlight|click|find|what is open|kya khula|button)\b/i.test(opts.prompt)
+            /\b(screen|dekho|highlight|click|find|what is open|kya khula|button)\b/i.test(prompt)
         );
-        const freshFrame = wantsScreen ? await handleCaptureFrame() : screenPreview;
+        const freshFrame = wantsScreen ? await handleCaptureFrame() : null;
         const liveSteps: ActionStep[] = [];
 
         const res = await runAutonomousUltron({
           apiKey,
           model: settings.model,
-          prompt: opts.prompt,
-          audioBase64: opts.audioBase64,
-          audioMime: opts.audioMime,
+          prompt,
           mode,
-          screenDataUrl: wantsScreen ? freshFrame : null,
+          screenDataUrl: freshFrame,
           shouldAbort: () => abortAgentRef.current,
           onToolStep: (step) => {
             if (!step.result && ['open_app', 'click_at', 'type_text', 'highlight_on_screen', 'capture_screen'].includes(step.tool)) {
-              triggerAutoSkydive(`SKYDIVE • ${step.tool.toUpperCase()}`);
+              triggerAutoSkydive(`ULTRON • ${step.tool.toUpperCase()}`);
             }
             const detail = Object.entries(step.args)
-              .map(([k, v]) => `${k}: ${String(v).slice(0, 30)}`)
-              .join(' • ') || 'Running on PC';
+              .map(([k, v]) => `${k}: ${String(v).slice(0, 28)}`)
+              .join(' • ') || 'Running';
             if (!step.result) {
               liveSteps.push({ id: `t-${Date.now()}-${liveSteps.length}`, label: step.tool, detail, status: 'active' });
             } else if (liveSteps.length) {
@@ -482,7 +461,7 @@ export default function App() {
               liveSteps[liveSteps.length - 1] = {
                 ...last,
                 status: step.result.ok === false ? 'blocked' : 'done',
-                detail: step.result.ok === false ? String(step.result.error || 'Error') : 'Completed',
+                detail: step.result.ok === false ? String(step.result.error || 'Error') : 'Done',
               };
               if (step.tool === 'capture_screen' && typeof step.result.dataUrl === 'string') {
                 setScreenPreview(step.result.dataUrl);
@@ -507,13 +486,8 @@ export default function App() {
         setCoreState('idle');
       }
     },
-    [apiKey, applyVoiceControl, busy, handleCaptureFrame, mode, screenPreview, settings.liveScreenVision, settings.model, speak, triggerAutoSkydive]
+    [apiKey, applyVoiceControl, busy, handleCaptureFrame, mode, pushToast, settings.liveScreenVision, settings.model, speak, triggerAutoSkydive]
   );
-
-  // Mic button in CommandDock: starts real-time Gemini Live Voice directly!
-  const handleMicButton = useCallback(() => {
-    toggleLiveVoice();
-  }, [toggleLiveVoice]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -523,13 +497,14 @@ export default function App() {
         setMode((m) => {
           const next = m === 'act' ? 'guide' : 'act';
           sfx.switchMode(next === 'act');
+          pushToast(`Mode: ${next.toUpperCase()}`);
           return next;
         });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleKillSwitch]);
+  }, [handleKillSwitch, pushToast]);
 
   useEffect(() => {
     if (!window.ultronNative?.onHotkey) return;
@@ -569,8 +544,12 @@ export default function App() {
       model: res.selectedModel || s.model,
       liveModel: res.selectedLiveModel || s.liveModel,
     }));
-    if (res.ok) sfx.approve();
-    else sfx.killSwitch();
+    if (res.ok) {
+      sfx.approve();
+      pushToast('Gemini connected • live models loaded');
+    } else {
+      sfx.killSwitch();
+    }
   };
 
   if (miniMode) {
@@ -579,11 +558,13 @@ export default function App() {
         coreState={coreState}
         avatarMode={settings.avatarMode}
         theme={settings.theme}
-        audioLevel={audioLevel}
+        audioLevel={speaking ? aiLevel : micLevel}
         speaking={speaking}
-        isListening={isListening || liveActive}
-        voiceConfirmPrompt={liveActive ? liveDetail || 'Live Voice Active' : null}
-        onToggleListen={handleMicButton}
+        isListening={liveActive}
+        voiceConfirmPrompt={
+          liveActive ? (micTxKbps > 0 ? `MIC ${micTxKbps.toFixed(1)} KB/s • ${liveDetail}` : liveDetail) : null
+        }
+        onToggleListen={toggleLiveVoice}
         onExpand={() => setMini(false)}
         onKill={handleKillSwitch}
       />
@@ -594,37 +575,46 @@ export default function App() {
     <div className="ultron-grid-bg w-full h-full flex flex-col overflow-hidden relative">
       <TitleBar
         activeView={activeView}
-        onSelectView={(v) => setActiveView(v)}
+        onSelectView={setActiveView}
         coreState={coreState}
         latencyMs={latencyMs}
         apiConnected={apiConnected}
+        overlayActive={overlayActive}
+        onToggleOverlay={toggleDesktopOverlay}
         theme={settings.theme}
-        onThemeChange={(theme: ThemePreset) => setSettings((s) => ({ ...s, theme }))}
+        onThemeChange={(theme: ThemePreset) => {
+          setSettings((s) => ({ ...s, theme }));
+          pushToast(`Theme: ${getThemePalette(theme).name}`);
+        }}
         onEnterMini={() => setMini(true)}
       />
 
       <main className="flex-1 min-h-0 flex flex-col relative overflow-hidden">
         <AnimatePresence mode="wait">
-          <motion.div
-            key={activeView}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -5 }}
-            transition={{ duration: 0.18 }}
-            className="flex-1 min-h-0 flex flex-col"
-          >
-            {activeView === 'command' && (
+          {activeView === 'command' ? (
+            <motion.div
+              key="command"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="flex-1 min-h-0 flex flex-col"
+            >
               <CommandCenter
                 coreState={coreState}
-                onCycleState={() => {
-                  setCoreState((curr) => STATE_CYCLE[(STATE_CYCLE.indexOf(curr) + 1) % STATE_CYCLE.length]);
-                }}
                 avatarMode={settings.avatarMode}
-                onAvatarModeChange={(avatarMode: AvatarMode) => setSettings((s) => ({ ...s, avatarMode }))}
+                onAvatarModeChange={(avatarMode: AvatarMode) => {
+                  setSettings((s) => ({ ...s, avatarMode }));
+                  pushToast(avatarMode === 'orb' ? 'OpenUltron Neural Orb' : 'OpenUltron 3D Humanoid');
+                }}
                 theme={settings.theme}
-                audioLevel={audioLevel}
+                micLevel={micLevel}
+                aiLevel={aiLevel}
+                micTxKbps={micTxKbps}
                 speaking={speaking}
-                isListening={isListening || liveActive}
+                liveActive={liveActive}
+                liveDetail={liveDetail}
+                overlayActive={overlayActive}
                 mode={mode}
                 messages={messages}
                 steps={steps}
@@ -632,36 +622,22 @@ export default function App() {
                 telemetry={telemetry}
                 apiConnected={apiConnected}
                 activeModel={liveActive ? (bidiModels[0]?.id || settings.liveModel) : settings.model}
-                onQuickPrompt={(p) => runAgentRequest({ prompt: p })}
-                onLaunchSkydive={() => {
-                  sfx.switchMode(false);
-                  setActiveView('overlay');
-                }}
+                onQuickPrompt={runPrompt}
+                onToggleLive={toggleLiveVoice}
+                onToggleOverlay={toggleDesktopOverlay}
                 onCaptureFrame={handleCaptureFrame}
                 onOpenSettings={() => setActiveView('settings')}
-                liveActive={liveActive}
-                liveDetail={liveDetail}
-                onToggleLive={toggleLiveVoice}
               />
-            )}
-
-            {activeView === 'overlay' && (
-              <SkydiveOverlay
-                theme={settings.theme}
-                mode={mode}
-                onModeChange={setMode}
-                screenPreview={screenPreview}
-                telemetry={telemetry}
-                overlayActive={overlayActive}
-                onToggleDesktopOverlay={toggleDesktopOverlay}
-                onCaptureScreen={handleCaptureFrame}
-                onRunCommand={(p) => runAgentRequest({ prompt: p })}
-                steps={steps}
-                busy={busy}
-              />
-            )}
-
-            {activeView === 'settings' && (
+            </motion.div>
+          ) : (
+            <motion.div
+              key="settings"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.18 }}
+              className="flex-1 min-h-0 flex flex-col bg-[#07090D]/92 backdrop-blur-2xl"
+            >
               <GeminiSettingsView
                 apiKey={apiKey}
                 keySource={keySource}
@@ -681,35 +657,41 @@ export default function App() {
                   setActiveView('command');
                 }}
               />
-            )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-            {activeView === 'system' && (
-              <DesignSystem
-                coreState={coreState}
-                onSelectState={(s) => setCoreState(s)}
-                avatarMode={settings.avatarMode}
-                onAvatarModeChange={(avatarMode: AvatarMode) => setSettings((s) => ({ ...s, avatarMode }))}
-                theme={settings.theme}
-                onThemeChange={(theme: ThemePreset) => setSettings((s) => ({ ...s, theme }))}
-              />
-            )}
-          </motion.div>
+        {/* Micro-interaction toast feedback */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ opacity: 0, y: -12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.96 }}
+              className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-50 glass-pill px-4 py-1.5 rounded-full font-mono text-[10.5px] text-[#F4F6F9] border border-[rgba(var(--ultron-accent-rgb),0.45)]"
+            >
+              {toast}
+            </motion.div>
+          )}
         </AnimatePresence>
       </main>
 
-      {(activeView === 'command' || activeView === 'system') && (
+      {activeView === 'command' && (
         <CommandDock
           mode={mode}
-          onModeChange={setMode}
-          isListening={isListening || liveActive}
-          onToggleListen={handleMicButton}
+          onModeChange={(m) => {
+            setMode(m);
+            pushToast(`Mode: ${m.toUpperCase()}`);
+          }}
+          isListening={liveActive}
+          onToggleListen={toggleLiveVoice}
           input={input}
           onInputChange={setInput}
           onSubmit={() => {
             const p = input.trim();
             if (!p) return;
             setInput('');
-            runAgentRequest({ prompt: p });
+            runPrompt(p);
           }}
           onKillSwitch={handleKillSwitch}
           busy={busy}

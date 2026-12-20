@@ -1,5 +1,6 @@
 ULTRON Desktop HUD incorporates the Sentinel 3D holographic humanoid renderer
-from Open Ultron (codeWithNitish01/OpenUltron), Apache License 2.0.
+AND the WebGL2 Neural Orb renderer (neuralOrb.ts, orbStates.ts) from Open Ultron
+(codeWithNitish01/OpenUltron), Apache License 2.0.
 
 Original Open Ultron / OpenJarvis notices:
 

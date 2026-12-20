@@ -1,6 +1,6 @@
 export type CoreState = 'idle' | 'listening' | 'watching' | 'executing' | 'approval';
 
-export type AppView = 'command' | 'overlay' | 'settings' | 'system';
+export type AppView = 'command' | 'settings';
 
 export type ControlMode = 'guide' | 'act';
 
@@ -65,6 +65,7 @@ export interface OverlayPayload {
 export interface GeminiSettings {
   model: string;
   liveModel: string;
+  micDeviceId: string;
   liveScreenVision: boolean;
   cursorControl: boolean;
   voiceInterrupt: boolean;

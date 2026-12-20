@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Minus, Square, X, Settings, Layers, Cpu, Sparkles, Monitor, Minimize2 } from 'lucide-react';
+import { Minus, Square, X, Settings, Sparkles, Minimize2, Eye, EyeOff } from 'lucide-react';
 import type { AppView, CoreState, ThemePreset } from '../types/ultron';
 import { ThemePicker } from './ThemePicker';
 import { sfx } from '../lib/sfx';
@@ -11,17 +11,12 @@ interface TitleBarProps {
   coreState: CoreState;
   latencyMs: number;
   apiConnected: boolean;
+  overlayActive: boolean;
+  onToggleOverlay: () => void;
   theme: ThemePreset;
   onThemeChange: (theme: ThemePreset) => void;
   onEnterMini: () => void;
 }
-
-const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'command', label: 'Core', icon: Sparkles },
-  { id: 'overlay', label: 'Skydive', icon: Monitor },
-  { id: 'settings', label: 'Gemini', icon: Cpu },
-  { id: 'system', label: 'System', icon: Layers },
-];
 
 export const TitleBar: React.FC<TitleBarProps> = ({
   activeView,
@@ -29,6 +24,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   coreState,
   latencyMs,
   apiConnected,
+  overlayActive,
+  onToggleOverlay,
   theme,
   onThemeChange,
   onEnterMini,
@@ -36,9 +33,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   const isNative = Boolean(window.ultronNative?.isDesktop);
 
   return (
-    <header className="app-drag relative z-40 flex items-center justify-between h-[56px] px-4 border-b border-white/[0.075] bg-[#0B0F16]/80 backdrop-blur-2xl">
+    <header className="app-drag relative z-40 flex items-center justify-between h-[52px] px-4 border-b border-white/[0.07] bg-[#080B10]/80 backdrop-blur-2xl">
       {/* Left: Brand */}
-      <div className="app-no-drag flex items-center gap-3 min-w-[165px]">
+      <div className="app-no-drag flex items-center gap-3 min-w-[155px]">
         <button
           onClick={() => {
             sfx.tick();
@@ -50,15 +47,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             className="w-2.5 h-2.5 rounded-full transition-transform group-hover:scale-125"
             style={{
               background:
-                coreState === 'approval'
-                  ? 'rgb(var(--ultron-coral-rgb))'
-                  : coreState === 'watching'
+                coreState === 'listening'
                   ? 'rgb(var(--ultron-cyan-rgb))'
                   : 'rgb(var(--ultron-accent-rgb))',
               boxShadow:
-                coreState === 'approval'
-                  ? '0 0 12px rgba(var(--ultron-coral-rgb),0.9)'
-                  : '0 0 12px rgba(var(--ultron-accent-rgb),0.8)',
+                coreState === 'listening'
+                  ? '0 0 14px rgba(var(--ultron-cyan-rgb),0.9)'
+                  : '0 0 12px rgba(var(--ultron-accent-rgb),0.85)',
             }}
           />
           <span className="font-[family-name:var(--font-display)] font-semibold tracking-[0.24em] text-[13px] text-[#F4F6F9]">
@@ -66,19 +61,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           </span>
         </button>
 
-        <span className="hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-white/10 bg-white/[0.03] font-mono text-[9.5px] text-[#8B97A5]">
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              apiConnected ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]' : 'bg-[rgb(var(--ultron-accent-rgb))]'
-            }`}
-          />
-          {apiConnected ? 'API LIVE' : 'VOICE READY'}
+        <span className="hidden md:inline-flex items-center gap-1.5 font-mono text-[9.5px] text-[#8B97A5]">
+          <span className={`w-1.5 h-1.5 rounded-full ${apiConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+          {latencyMs > 0 ? `${latencyMs}ms` : apiConnected ? 'ONLINE' : 'SETUP'}
         </span>
       </div>
 
-      {/* Center: Mode Switcher Tabs */}
+      {/* Center: Clean 2-tab nav + Real Laptop Overlay Toggle (NO fake separate Skydive tab!) */}
       <nav className="app-no-drag flex items-center gap-1 p-1 rounded-full bg-white/[0.035] border border-white/[0.09]">
-        {NAV_ITEMS.map((item) => {
+        {(
+          [
+            { id: 'command', label: 'HUD', icon: Sparkles },
+            { id: 'settings', label: 'Settings', icon: Settings },
+          ] as const
+        ).map((item) => {
           const Icon = item.icon;
           const active = activeView === item.id;
           return (
@@ -96,18 +92,34 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 <motion.span
                   layoutId="ultron-nav-pill"
                   transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  className="absolute inset-0 rounded-full border border-[rgba(var(--ultron-accent-rgb),0.48)] bg-[rgba(var(--ultron-accent-rgb),0.15)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                  className="absolute inset-0 rounded-full border border-[rgba(var(--ultron-accent-rgb),0.5)] bg-[rgba(var(--ultron-accent-rgb),0.16)]"
                 />
               )}
               <Icon className="relative z-10 w-3.5 h-3.5" />
-              <span className="relative z-10 hidden sm:inline">{item.label}</span>
+              <span className="relative z-10">{item.label}</span>
             </button>
           );
         })}
+
+        <span className="w-px h-4 bg-white/10 mx-0.5" />
+
+        <button
+          onClick={onToggleOverlay}
+          disabled={!isNative}
+          title={isNative ? 'Toggle real transparent Skydive overlay on your laptop screen' : 'Available in installed ULTRON.exe'}
+          className={`px-3 py-1 rounded-full text-[11px] font-mono flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40 ${
+            overlayActive
+              ? 'bg-[rgba(var(--ultron-accent-rgb),0.22)] border border-[rgba(var(--ultron-accent-rgb),0.6)] text-[rgb(var(--ultron-accent-rgb))]'
+              : 'text-[#8B97A5] hover:text-[#F4F6F9] border border-transparent'
+          }`}
+        >
+          {overlayActive ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+          <span>{overlayActive ? 'OVERLAY ON' : 'OVERLAY'}</span>
+        </button>
       </nav>
 
-      {/* Right: Multi-Color Theme Picker, Mini Companion, Telemetry & Window Controls */}
-      <div className="app-no-drag flex items-center gap-2 min-w-[165px] justify-end">
+      {/* Right: Theme Picker + Mini Mode + Window Controls */}
+      <div className="app-no-drag flex items-center gap-1.5 min-w-[155px] justify-end">
         <ThemePicker theme={theme} onChange={onThemeChange} />
 
         <button
@@ -115,51 +127,31 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             sfx.tick();
             onEnterMini();
           }}
-          title="Float as Mini Companion"
+          title="Float as compact Mini Companion"
           className="p-1.5 rounded-lg text-[#8B97A5] hover:text-[#F4F6F9] hover:bg-white/[0.06] cursor-pointer transition-colors"
-          aria-label="Enter floating mini mode"
+          aria-label="Float mini mode"
         >
           <Minimize2 className="w-3.5 h-3.5" />
-        </button>
-
-        <span className="hidden lg:inline-flex font-mono text-[10.5px] tabular-nums text-[#7F8B99] items-center gap-1.5 pl-0.5">
-          {latencyMs > 0 ? `${latencyMs}ms` : 'IDLE'}
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              apiConnected ? 'bg-[rgba(var(--ultron-cyan-rgb),0.9)]' : 'bg-[#64748B]'
-            }`}
-          />
-        </span>
-
-        <button
-          onClick={() => {
-            sfx.tick();
-            onSelectView('settings');
-          }}
-          className="p-1.5 rounded-lg text-[#7F8B99] hover:text-[#F4F6F9] hover:bg-white/[0.06] cursor-pointer transition-colors"
-          aria-label="Open settings"
-        >
-          <Settings className="w-4 h-4" />
         </button>
 
         <div className="flex items-center gap-0.5 pl-1 border-l border-white/10">
           <button
             onClick={() => window.ultronNative?.windowControl('minimize')}
-            className={`p-1.5 rounded text-[#7F8B99] hover:text-[#F4F6F9] hover:bg-white/[0.06] ${isNative ? 'cursor-pointer' : 'opacity-40 cursor-default'}`}
+            className={`p-1.5 rounded text-[#7F8B99] hover:text-[#F4F6F9] hover:bg-white/[0.06] ${isNative ? 'cursor-pointer' : 'opacity-40'}`}
             aria-label="Minimize"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => window.ultronNative?.windowControl('maximize')}
-            className={`p-1.5 rounded text-[#7F8B99] hover:text-[#F4F6F9] hover:bg-white/[0.06] ${isNative ? 'cursor-pointer' : 'opacity-40 cursor-default'}`}
+            className={`p-1.5 rounded text-[#7F8B99] hover:text-[#F4F6F9] hover:bg-white/[0.06] ${isNative ? 'cursor-pointer' : 'opacity-40'}`}
             aria-label="Maximize"
           >
             <Square className="w-3 h-3" />
           </button>
           <button
             onClick={() => window.ultronNative?.windowControl('close')}
-            className={`p-1.5 rounded text-[#7F8B99] hover:text-white hover:bg-[#F05252]/70 ${isNative ? 'cursor-pointer' : 'opacity-40 cursor-default'}`}
+            className={`p-1.5 rounded text-[#7F8B99] hover:text-white hover:bg-[#F05252]/70 ${isNative ? 'cursor-pointer' : 'opacity-40'}`}
             aria-label="Close"
           >
             <X className="w-3.5 h-3.5" />

@@ -1,4 +1,4 @@
-const { execFile, exec } = require('child_process');
+const { execFile, exec, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -6,6 +6,105 @@ const { shell } = require('electron');
 
 function escapeSendKeys(text) {
   return String(text).replace(/([+^%~(){}[\]])/g, '{$1}');
+}
+
+// Persistent warm PowerShell worker so Win32 mouse/keyboard/hotkey execute in ~30-60ms
+// instead of spawning powershell.exe + compiling Add-Type (~1200ms) on every single action!
+let worker = null;
+let workerReady = false;
+let reqId = 1;
+const pending = new Map();
+let stdoutBuf = '';
+
+function initWorker() {
+  if (worker && !worker.killed) return worker;
+  workerReady = false;
+  stdoutBuf = '';
+
+  const p = spawn(
+    'powershell.exe',
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '-'],
+    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+  );
+
+  p.stdout.on('data', (chunk) => {
+    stdoutBuf += chunk.toString('utf8');
+    let nl;
+    while ((nl = stdoutBuf.indexOf('\n')) >= 0) {
+      const line = stdoutBuf.slice(0, nl).trim();
+      stdoutBuf = stdoutBuf.slice(nl + 1);
+      if (line.startsWith('__ULTRON_RES__')) {
+        const rest = line.slice('__ULTRON_RES__'.length);
+        const sep = rest.indexOf('|');
+        if (sep > 0) {
+          const id = rest.slice(0, sep);
+          const payload = rest.slice(sep + 1);
+          const entry = pending.get(id);
+          if (entry) {
+            pending.delete(id);
+            clearTimeout(entry.timer);
+            entry.resolve({ ok: payload === 'OK', error: payload === 'OK' ? undefined : payload });
+          }
+        }
+      } else if (line === '__ULTRON_READY__') {
+        workerReady = true;
+      }
+    }
+  });
+
+  p.on('exit', () => {
+    workerReady = false;
+    worker = null;
+    for (const [, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.resolve({ ok: false, error: 'Worker restarted' });
+    }
+    pending.clear();
+  });
+
+  // Pre-compile Win32 + SendKeys helpers ONCE at boot for <50ms actions!
+  const bootstrap = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class UInput {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
+}
+"@
+Write-Output "__ULTRON_READY__"
+`;
+  try {
+    p.stdin.write(bootstrap + '\n');
+  } catch {
+    // ignore
+  }
+  worker = p;
+  return p;
+}
+
+// Warm up worker immediately when module loads
+initWorker();
+
+function runFast(cmd, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    const p = initWorker();
+    const id = String(reqId++);
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      resolve({ ok: false, error: 'Fast worker timeout' });
+    }, timeoutMs);
+    pending.set(id, { resolve, timer });
+    const wrapped = `try { ${cmd}; Write-Output "__ULTRON_RES__${id}|OK" } catch { Write-Output "__ULTRON_RES__${id}|$($_.Exception.Message)" }\n`;
+    try {
+      p.stdin.write(wrapped);
+    } catch (err) {
+      clearTimeout(timer);
+      pending.delete(id);
+      resolve({ ok: false, error: err.message });
+    }
+  });
 }
 
 function runPowerShell(script, timeoutMs = 20000) {
@@ -80,24 +179,15 @@ function getSystemInfo() {
     cpus: os.cpus().length,
     uptimeMin: Math.floor(os.uptime() / 60),
     homeDir: os.homedir(),
+    workerReady,
   };
 }
 
 async function moveMouse(x, y) {
   const xi = Math.round(Number(x) || 0);
   const yi = Math.round(Number(y) || 0);
-  const ps = `
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class UMouse {
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-}
-"@
-[UMouse]::SetCursorPos(${xi}, ${yi}) | Out-Null
-`;
-  const r = await runPowerShell(ps, 8000);
-  return { ok: r.ok, x: xi, y: yi, error: r.ok ? undefined : r.stderr };
+  const r = await runFast(`[UInput]::SetCursorPos(${xi}, ${yi}) | Out-Null`);
+  return { ok: r.ok, x: xi, y: yi, error: r.error };
 }
 
 async function clickAt(x, y, button = 'left', isDouble = false) {
@@ -105,63 +195,29 @@ async function clickAt(x, y, button = 'left', isDouble = false) {
   const yi = Math.round(Number(y) || 0);
   const down = button === 'right' ? '0x0008' : button === 'middle' ? '0x0020' : '0x0002';
   const up = button === 'right' ? '0x0010' : button === 'middle' ? '0x0040' : '0x0004';
-  const clicks = isDouble ? 2 : 1;
-  const ps = `
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class UClick {
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
-}
-"@
-[UClick]::SetCursorPos(${xi}, ${yi}) | Out-Null
-Start-Sleep -Milliseconds 60
-for ($i = 0; $i -lt ${clicks}; $i++) {
-  [UClick]::mouse_event(${down}, 0, 0, 0, 0)
-  Start-Sleep -Milliseconds 30
-  [UClick]::mouse_event(${up}, 0, 0, 0, 0)
-  Start-Sleep -Milliseconds 60
-}
-`;
-  const r = await runPowerShell(ps, 10000);
-  return { ok: r.ok, x: xi, y: yi, button, double: isDouble, error: r.ok ? undefined : r.stderr };
+  const cmd = isDouble
+    ? `[UInput]::SetCursorPos(${xi}, ${yi}) | Out-Null; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0); Start-Sleep -Milliseconds 35; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`
+    : `[UInput]::SetCursorPos(${xi}, ${yi}) | Out-Null; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`;
+  const r = await runFast(cmd);
+  return { ok: r.ok, x: xi, y: yi, button, double: isDouble, error: r.error };
 }
 
 async function scrollWheel(delta = -360) {
   const d = Math.round(Number(delta) || -360);
-  const ps = `
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class UScroll {
-  [DllImport("user32.dll")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
-}
-"@
-[UScroll]::mouse_event(0x0800, 0, 0, ${d}, 0)
-`;
-  const r = await runPowerShell(ps, 8000);
+  const r = await runFast(`[UInput]::mouse_event(0x0800, 0, 0, ${d}, 0)`);
   return { ok: r.ok, delta: d };
 }
 
 async function typeText(text) {
   const safe = escapeSendKeys(text).replace(/'/g, "''");
-  const ps = `
-Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${safe}')
-`;
-  const r = await runPowerShell(ps, 12000);
-  return { ok: r.ok, typedLength: String(text).length, error: r.ok ? undefined : r.stderr };
+  const r = await runFast(`[System.Windows.Forms.SendKeys]::SendWait('${safe}')`, 6000);
+  return { ok: r.ok, typedLength: String(text).length, error: r.error };
 }
 
 async function pressHotkey(keys) {
   const safe = String(keys || '').replace(/'/g, "''");
-  const ps = `
-Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${safe}')
-`;
-  const r = await runPowerShell(ps, 10000);
-  return { ok: r.ok, keys, error: r.ok ? undefined : r.stderr };
+  const r = await runFast(`[System.Windows.Forms.SendKeys]::SendWait('${safe}')`);
+  return { ok: r.ok, keys, error: r.error };
 }
 
 async function openTarget(target) {

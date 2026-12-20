@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "4.0.0",
-  "description": "ULTRON v4.0 — Real-Time Gemini Live Voice WebSocket, Auto-Skydive Overlay & OpenUltron 3D Humanoid",
+  "version": "5.0.0",
+  "description": "ULTRON v5.0 — Fixed Real-Time Gemini Live Voice, Authentic OpenUltron Orb + 3D Humanoid, Pure Laptop Overlay",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

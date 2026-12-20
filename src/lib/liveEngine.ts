@@ -2,10 +2,16 @@ import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 'speaking' | 'listening' | 'error';
 
+export interface MicDeviceInfo {
+  deviceId: string;
+  label: string;
+}
+
 export interface LiveEngineCallbacks {
   onState: (state: LiveConnectionState, detail?: string) => void;
   onTranscript: (role: 'user' | 'ultron', text: string) => void;
   onAudioLevel: (level: number, source: 'mic' | 'ai') => void;
+  onMicTx?: (kbps: number) => void;
   onLatency: (ms: number) => void;
   onToolStep: (step: AgentToolStep) => void;
   onAutoSkydive?: (tool: string, args: Record<string, unknown>) => void;
@@ -15,7 +21,18 @@ export interface LiveEngineCallbacks {
 const LIVE_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 
-function float32ToPcm16Base64(float32: Float32Array, inputRate: number, targetRate = 16000): string {
+export async function listMicrophones(): Promise<MicDeviceInfo[]> {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    return devs
+      .filter((d) => d.kind === 'audioinput')
+      .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Microphone ${i + 1}` }));
+  } catch {
+    return [];
+  }
+}
+
+function float32ToPcm16Base64(float32: Float32Array, inputRate: number, targetRate = 16000): { b64: string; bytes: number } {
   const ratio = inputRate / targetRate;
   const outLen = Math.max(1, Math.floor(float32.length / ratio));
   const buffer = new ArrayBuffer(outLen * 2);
@@ -31,7 +48,7 @@ function float32ToPcm16Base64(float32: Float32Array, inputRate: number, targetRa
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  return btoa(binary);
+  return { b64: btoa(binary), bytes: bytes.byteLength };
 }
 
 function base64ToFloat32Pcm24(base64: string): Float32Array {
@@ -64,13 +81,16 @@ export class GeminiLiveEngine {
   private micStream: MediaStream | null = null;
   private micCtx: AudioContext | null = null;
   private micNode: ScriptProcessorNode | null = null;
+  private micSink: GainNode | null = null;
   private playCtx: AudioContext | null = null;
   private playSources: AudioBufferSourceNode[] = [];
   private nextPlayTime = 0;
   private screenTimer: number | null = null;
+  private txTimer: number | null = null;
+  private txBytesWindow = 0;
   private lastUserSpeechAt = 0;
   private awaitingFirstAudio = false;
-  private connected = false;
+  private setupDone = false;
   private callbacks: LiveEngineCallbacks;
 
   constructor(callbacks: LiveEngineCallbacks) {
@@ -86,33 +106,53 @@ export class GeminiLiveEngine {
     model: string;
     mode: 'guide' | 'act';
     streamScreen: boolean;
+    micDeviceId?: string;
   }): Promise<void> {
     this.disconnect();
     const cleanKey = params.apiKey.trim();
     if (!cleanKey) {
-      this.callbacks.onError('Gemini API key required for Live Voice mode.');
+      this.callbacks.onError('Gemini API key required for Live Voice.');
+      return;
+    }
+
+    this.callbacks.onState('connecting', 'Unlocking audio & mic…');
+
+    // CRITICAL FIX #1: Open & resume BOTH AudioContexts SYNCHRONOUSLY inside user click gesture!
+    // Creating AudioContext later inside ws.onmessage leaves it suspended on Windows/Electron (0 bytes sent!).
+    try {
+      this.playCtx = new AudioContext({ sampleRate: 24000 });
+      await this.playCtx.resume();
+      this.nextPlayTime = this.playCtx.currentTime;
+    } catch {
+      this.playCtx = new AudioContext();
+      await this.playCtx.resume().catch(() => {});
+    }
+
+    try {
+      const audioConstraint: MediaTrackConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+        ...(params.micDeviceId ? { deviceId: { exact: params.micDeviceId } } : {}),
+      };
+      this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+      this.micCtx = new AudioContext();
+      await this.micCtx.resume();
+    } catch (err) {
+      this.cleanupMedia();
+      this.callbacks.onError(`Mic blocked/missing: ${err instanceof Error ? err.message : 'Check Windows microphone'}`);
+      this.callbacks.onState('error', 'Mic error');
       return;
     }
 
     const modelName = params.model.startsWith('models/') ? params.model : `models/${params.model}`;
     this.callbacks.onState('connecting', `Connecting ${params.model}…`);
 
-    // Initialize 24 kHz playback AudioContext inside user gesture
-    try {
-      this.playCtx = new AudioContext({ sampleRate: 24000 });
-      if (this.playCtx.state === 'suspended') {
-        await this.playCtx.resume();
-      }
-      this.nextPlayTime = this.playCtx.currentTime;
-    } catch {
-      this.playCtx = new AudioContext();
-    }
-
-    const wsUrl = `${LIVE_WS_BASE}?key=${encodeURIComponent(cleanKey)}`;
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(`${LIVE_WS_BASE}?key=${encodeURIComponent(cleanKey)}`);
     this.ws = ws;
 
-    ws.onopen = async () => {
+    ws.onopen = () => {
       const hasNativePc = Boolean(window.ultronNative?.pcExec);
       const allowedTools =
         params.mode === 'guide'
@@ -121,39 +161,45 @@ export class GeminiLiveEngine {
             )
           : PC_TOOL_DECLARATIONS;
 
-      const setupMsg: Record<string, unknown> = {
-        setup: {
-          model: modelName,
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: 'Charon',
-                },
+      ws.send(
+        JSON.stringify({
+          setup: {
+            model: modelName,
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } },
               },
             },
-          },
-          systemInstruction: {
-            parts: [
-              {
-                text: `You are ULTRON — a real-time, ultra-fast, calm, confident Windows desktop AI like Tony Stark's J.A.R.V.I.S. and ChatGPT Skydive.
+            systemInstruction: {
+              parts: [
+                {
+                  text: `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa ultra-fast, smart Windows desktop AI assistant aur ChatGPT Skydive pilot.
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-- Speak naturally and VERY concisely (1-2 short sentences max) in the user's language (English, Hindi, or Hinglish).
-- Never ask for click confirmation — execute requested PC commands immediately using the tools!
-- When the user asks to do something on the screen, use capture_screen (if needed) and click_at (normalized=true, 0..1000) or highlight_on_screen in GUIDE mode.
-- The moment you start executing tools, speak a quick 2-4 word heads-up ("On it", "Opening Chrome", etc.) so response feels instant.`,
+- ALWAYS reply naturally in **Hinglish** (casual crisp Indian style, jaise: "Haan bhai, Chrome khol raha hoon", "Ho gaya, dekh le", "Battery/RAM bilkul chill hai"). Pure English sirf tab bolna jab user khud specifically English maange.
+- Super SHORT & FAST responses (1 chhota sentence, 3-10 words ideally) taaki instant reply mile!
+- Kabhi bhi click confirmation mat maang — seedha tools se laptop par action execute kar!
+- Jab bhi koi PC tool call kare (open_app, click_at, type_text, highlight_on_screen, capture_screen, run_command), pehle 2-3 words ka instant Hinglish reply bol ("Haan bhai, karta hoon") aur turant tool execute kar!
+- Screen actions ke liye zaroorat par capture_screen bula, phir normalized=true (0..1000) coordinates ke saath click_at ya GUIDE mode me highlight_on_screen use kar.`,
+                },
+              ],
+            },
+            realtimeInputConfig: {
+              automaticActivityDetection: {
+                disabled: false,
+                startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+                prefixPaddingMs: 60,
+                silenceDurationMs: 220,
               },
-            ],
+            },
+            ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
           },
-          ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-        },
-      };
-
-      ws.send(JSON.stringify(setupMsg));
+        })
+      );
     };
 
     ws.onmessage = async (event) => {
@@ -162,31 +208,27 @@ Rules:
         const msg = JSON.parse(raw);
 
         if (msg.setupComplete) {
-          this.connected = true;
-          this.callbacks.onState('listening', 'Live voice active');
-          await this.startMicStreaming();
+          this.setupDone = true;
+          this.attachMicPump();
           if (params.streamScreen && window.ultronNative?.captureScreen) {
             this.startScreenStreaming();
           }
+          this.callbacks.onState('listening', 'LIVE • MIC ACTIVE');
           return;
         }
 
-        // Real-time Server Content (audio + transcript + barge-in interrupt!)
         const sc = msg.serverContent;
         if (sc) {
           if (sc.interrupted) {
             this.clearAudioQueue();
-            this.callbacks.onState('listening', 'Interrupted — listening');
+            this.callbacks.onState('listening', 'Listening live…');
           }
-
           if (sc.inputTranscription?.text) {
             this.callbacks.onTranscript('user', String(sc.inputTranscription.text));
           }
-
           if (sc.outputTranscription?.text) {
             this.callbacks.onTranscript('ultron', String(sc.outputTranscription.text));
           }
-
           const parts: Array<Record<string, unknown>> = sc.modelTurn?.parts || [];
           for (const part of parts) {
             const inline = part.inlineData as { mimeType?: string; data?: string } | undefined;
@@ -200,13 +242,11 @@ Rules:
               this.callbacks.onState('speaking', 'Speaking live…');
             }
           }
-
           if (sc.turnComplete) {
-            this.callbacks.onState('listening', 'Listening live…');
+            this.callbacks.onState('listening', 'LIVE • MIC ACTIVE');
           }
         }
 
-        // Real-time Tool / Function Calls over the live WebSocket!
         const toolCall = msg.toolCall as {
           functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
         } | undefined;
@@ -216,29 +256,20 @@ Rules:
           for (const fc of toolCall.functionCalls) {
             const args = fc.args || {};
             this.callbacks.onToolStep({ tool: fc.name, args });
-
-            // AUTO-SKYDIVE: Immediately project live overlay & float compact pill when acting on Windows!
             if (VISUAL_TOOLS.has(fc.name)) {
               this.callbacks.onAutoSkydive?.(fc.name, args);
             }
-
             const result = await window.ultronNative.pcExec(fc.name, args);
             this.callbacks.onToolStep({ tool: fc.name, args, result });
-
-            // If capture_screen returned an image, also push it immediately via realtimeInput so model sees it!
             if (fc.name === 'capture_screen' && typeof result.dataUrl === 'string') {
               this.sendImageDataUrl(result.dataUrl);
               responses.push({
                 id: fc.id,
                 name: fc.name,
-                response: { ok: true, width: result.width, height: result.height, note: 'Frame streamed live' },
+                response: { ok: true, width: result.width, height: result.height },
               });
             } else {
-              responses.push({
-                id: fc.id,
-                name: fc.name,
-                response: result,
-              });
+              responses.push({ id: fc.id, name: fc.name, response: result });
             }
           }
           if (this.ws?.readyState === WebSocket.OPEN) {
@@ -251,25 +282,92 @@ Rules:
     };
 
     ws.onerror = () => {
-      this.callbacks.onError('WebSocket connection error — check API key and Live model support.');
+      this.callbacks.onError('WebSocket error — verify API key & Live model.');
       this.callbacks.onState('error', 'Connection error');
     };
 
     ws.onclose = (ev) => {
-      const wasConnected = this.connected;
+      const wasSetup = this.setupDone;
       this.cleanupMedia();
       this.ws = null;
-      this.connected = false;
+      this.setupDone = false;
       if (ev.code !== 1000 && ev.code !== 1005) {
-        this.callbacks.onError(ev.reason || `Live socket closed (${ev.code}). Try selecting another Live model.`);
+        this.callbacks.onError(ev.reason || `Live socket closed (${ev.code}). Try another Live model in Settings.`);
         this.callbacks.onState('error', `Closed (${ev.code})`);
       } else {
-        this.callbacks.onState('disconnected', wasConnected ? 'Live session ended' : 'Disconnected');
+        this.callbacks.onState('disconnected', wasSetup ? 'Session ended' : 'Disconnected');
       }
     };
   }
 
-  sendText(text: string) {
+  // CRITICAL FIX #2: Resume micCtx + route through SILENT GainNode(0) so onaudioprocess ALWAYS fires with zero echo!
+  private attachMicPump() {
+    if (!this.micStream || !this.micCtx) return;
+    if (this.micCtx.state === 'suspended') {
+      this.micCtx.resume().catch(() => {});
+    }
+    const src = this.micCtx.createMediaStreamSource(this.micStream);
+    // 1024-sample buffer (~21ms latency) for near-instant speech pickup & barge-in!
+    const node = this.micCtx.createScriptProcessor(1024, 1, 1);
+    const sink = this.micCtx.createGain();
+    sink.gain.value = 0; // silent sink prevents speaker feedback while keeping graph alive!
+    this.micNode = node;
+    this.micSink = sink;
+
+    let speechFrames = 0;
+    node.onaudioprocess = (ev) => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
+      if (this.micCtx?.state === 'suspended') {
+        this.micCtx.resume().catch(() => {});
+      }
+      const input = ev.inputBuffer.getChannelData(0);
+
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const rms = Math.sqrt(sum / input.length);
+      const level = Math.min(1, rms * 6.5);
+      this.callbacks.onAudioLevel(level, 'mic');
+
+      if (level > 0.14) {
+        speechFrames++;
+        if (speechFrames >= 2) {
+          this.lastUserSpeechAt = performance.now();
+          this.awaitingFirstAudio = true;
+        }
+      } else {
+        speechFrames = 0;
+      }
+
+      const { b64, bytes } = float32ToPcm16Base64(input, this.micCtx!.sampleRate, 16000);
+      this.txBytesWindow += bytes;
+
+      // Send standard Gemini Live realtimeInput audio chunk (PCM 16kHz mono little-endian)
+      this.ws.send(
+        JSON.stringify({
+          realtimeInput: {
+            audio: {
+              mimeType: 'audio/pcm;rate=16000',
+              data: b64,
+            },
+          },
+        })
+      );
+    };
+
+    src.connect(node);
+    node.connect(sink);
+    sink.connect(this.micCtx.destination);
+
+    // Report real TX KB/s every second so user sees live proof mic is streaming!
+    if (this.txTimer !== null) window.clearInterval(this.txTimer);
+    this.txTimer = window.setInterval(() => {
+      const kbps = Math.round((this.txBytesWindow / 1024) * 10) / 10;
+      this.txBytesWindow = 0;
+      this.callbacks.onMicTx?.(kbps);
+    }, 1000);
+  }
+
+  sendText(text: string): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     const clean = text.trim();
     if (!clean) return false;
@@ -297,85 +395,25 @@ Rules:
     this.ws.send(
       JSON.stringify({
         realtimeInput: {
-          mediaChunks: [{ mimeType: mimeMatch[1], data: base64 }],
+          video: { mimeType: mimeMatch[1], data: base64 },
         },
       })
     );
-  }
-
-  interrupt() {
-    this.clearAudioQueue();
-    this.callbacks.onState('listening', 'Listening live…');
   }
 
   disconnect() {
     this.cleanupMedia();
     if (this.ws) {
       try {
-        this.ws.close(1000, 'User ended session');
+        this.ws.close(1000, 'Ended');
       } catch {
         // ignore
       }
       this.ws = null;
     }
-    this.connected = false;
+    this.setupDone = false;
+    this.callbacks.onMicTx?.(0);
     this.callbacks.onState('disconnected');
-  }
-
-  private async startMicStreaming() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      });
-      this.micStream = stream;
-      const ctx = new AudioContext();
-      this.micCtx = ctx;
-      const src = ctx.createMediaStreamSource(stream);
-      const node = ctx.createScriptProcessor(2048, 1, 1);
-      this.micNode = node;
-
-      let speakingFrames = 0;
-      node.onaudioprocess = (ev) => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        const input = ev.inputBuffer.getChannelData(0);
-
-        // Real-time RMS level for waveform & speech-start latency tracking
-        let sum = 0;
-        for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-        const rms = Math.sqrt(sum / input.length);
-        const level = Math.min(1, rms * 5.2);
-        this.callbacks.onAudioLevel(level, 'mic');
-
-        if (level > 0.16) {
-          speakingFrames++;
-          if (speakingFrames >= 2) {
-            this.lastUserSpeechAt = performance.now();
-            this.awaitingFirstAudio = true;
-          }
-        } else {
-          speakingFrames = 0;
-        }
-
-        const pcmB64 = float32ToPcm16Base64(input, ctx.sampleRate, 16000);
-        this.ws.send(
-          JSON.stringify({
-            realtimeInput: {
-              mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: pcmB64 }],
-            },
-          })
-        );
-      };
-
-      src.connect(node);
-      node.connect(ctx.destination);
-    } catch (err) {
-      this.callbacks.onError(`Mic access failed: ${err instanceof Error ? err.message : 'Check Windows permissions'}`);
-    }
   }
 
   private startScreenStreaming() {
@@ -385,7 +423,7 @@ Rules:
       const frame = await window.ultronNative.captureScreen({ hideSelf: false });
       if (frame) this.sendImageDataUrl(frame);
     };
-    this.screenTimer = window.setInterval(sendFrame, 1200);
+    this.screenTimer = window.setInterval(sendFrame, 1400);
   }
 
   private enqueuePcm24(base64: string) {
@@ -396,7 +434,6 @@ Rules:
     const samples = base64ToFloat32Pcm24(base64);
     if (!samples.length) return;
 
-    // Simple AI amplitude for waveform/avatar
     let sum = 0;
     for (let i = 0; i < samples.length; i += 8) sum += samples[i] * samples[i];
     const aiLevel = Math.min(1, Math.sqrt(sum / Math.max(1, samples.length / 8)) * 4.5);
@@ -416,9 +453,7 @@ Rules:
     this.playSources.push(src);
     src.onended = () => {
       this.playSources = this.playSources.filter((s) => s !== src);
-      if (this.playSources.length === 0) {
-        this.callbacks.onAudioLevel(0, 'ai');
-      }
+      if (this.playSources.length === 0) this.callbacks.onAudioLevel(0, 'ai');
     };
   }
 
@@ -431,9 +466,7 @@ Rules:
       }
     }
     this.playSources = [];
-    if (this.playCtx) {
-      this.nextPlayTime = this.playCtx.currentTime;
-    }
+    if (this.playCtx) this.nextPlayTime = this.playCtx.currentTime;
     this.callbacks.onAudioLevel(0, 'ai');
   }
 
@@ -442,13 +475,20 @@ Rules:
       window.clearInterval(this.screenTimer);
       this.screenTimer = null;
     }
+    if (this.txTimer !== null) {
+      window.clearInterval(this.txTimer);
+      this.txTimer = null;
+    }
+    this.txBytesWindow = 0;
     this.clearAudioQueue();
     try {
       this.micNode?.disconnect();
+      this.micSink?.disconnect();
     } catch {
       // ignore
     }
     this.micNode = null;
+    this.micSink = null;
     this.micStream?.getTracks().forEach((t) => t.stop());
     this.micStream = null;
     this.micCtx?.close().catch(() => {});
