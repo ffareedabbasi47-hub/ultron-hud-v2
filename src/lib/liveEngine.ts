@@ -279,10 +279,10 @@ Rules:
             realtimeInputConfig: {
               automaticActivityDetection: {
                 disabled: false,
-                startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+                startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
                 endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                prefixPaddingMs: 250,
-                silenceDurationMs: 900,
+                prefixPaddingMs: 180,
+                silenceDurationMs: 550,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),

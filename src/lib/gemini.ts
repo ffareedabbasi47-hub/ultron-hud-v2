@@ -274,7 +274,7 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'windows_setting',
-    description: 'Directly change REAL Windows system settings or open exact Settings pages! Supports: dark_mode, light_mode, theme_toggle, brightness_set (0..100), volume_set (0..100), volume_up, volume_down, mute_toggle, wallpaper_set (image path), show_desktop, lock, clipboard_get, clipboard_set, app_close (process name), wifi_open, bluetooth_open, airplane_open, display_open, sound_open, battery_open, power_open, apps_open, storage_open, updates_open, privacy_open, mic_privacy, camera_privacy, notifications_open, personalization_open, background_open, colors_open, date_time_open, language_open, mouse_open, startup_open, defender_open, settings_open.',
+    description: 'Directly change REAL Windows system settings, close apps, or open Settings pages! Supports: close_all_windows (closes ALL user app windows except ULTRON!), app_close (close ONE named app e.g. "chrome", "word", "excel", "notepad"), dark_mode, light_mode, theme_toggle, brightness_set (0..100), volume_set (0..100), volume_up, volume_down, mute_toggle, wallpaper_set, show_desktop, lock, clipboard_get, clipboard_set, wifi_open, bluetooth_open, airplane_open, display_open, sound_open, battery_open, power_open, apps_open, storage_open, updates_open, privacy_open, mic_privacy, camera_privacy, notifications_open, personalization_open, background_open, colors_open, date_time_open, language_open, mouse_open, startup_open, defender_open, settings_open.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -355,7 +355,7 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'connector_exec',
-    description: 'Execute a real action on a user-connected app configured in Settings → Connectors (gmail, gcalendar, gdrive, github, notion, slack, discord, telegram, todoist, linear, weather, tavily, webhook).',
+    description: 'Execute an action on ANY connected app (works seamlessly with BOTH 1-click Sign-In browser sessions AND API tokens!): gmail, gcalendar, gdrive, github, notion, slack, discord, telegram, todoist, linear, whatsapp, spotify, chatgpt, weather, tavily, webhook. Actions: open, read_page (reads live signed-in inbox/page!), compose_email / send_email (for Gmail pre-filled compose or API send), list_inbox, list_events, create_event, create_issue, create_page, create_task, search, send_message.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -377,6 +377,7 @@ function scoreModel(id: string): number {
   else if (s.includes('gemini-2.5')) score += 70;
   else if (s.includes('gemini-2.0')) score += 20; // older
   if (s.includes('flash') && !s.includes('lite')) score += 12;
+  if (s.includes('live') || s.includes('native-audio')) score += 16;
   if (s.includes('pro')) score += 10;
   if (s.includes('carbon') || s.includes('neon')) score += 14;
   if (s.includes('preview') || s.includes('exp')) score -= 3;

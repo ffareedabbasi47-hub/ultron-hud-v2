@@ -270,6 +270,7 @@ function FocusProcess([string]$procName) {
     Start-Sleep -Milliseconds 120
     $p = Get-Process -Name $procName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1
     if ($p) {
+      [UWin]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
       [UWin]::ShowWindow($p.MainWindowHandle, 3) | Out-Null
       [UWin]::BringWindowToTop($p.MainWindowHandle) | Out-Null
       [UWin]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
@@ -1971,6 +1972,33 @@ switch ($p.action) {
 //    NEVER rebuilds the file from scratch or creates duplicate copies!
 // =========================================================================
 const EDIT_ATTACH_HELPERS = `
+function FindLocalDoc([string]$nameOrPath, [string]$ext) {
+  if (-not $nameOrPath) { return '' }
+  if (Test-Path -LiteralPath $nameOrPath) { return $nameOrPath }
+  $homeDir = [Environment]::GetFolderPath('UserProfile')
+  $dirs = @((Join-Path $homeDir 'Desktop'), (Join-Path $homeDir 'Documents'), (Join-Path $homeDir 'Downloads'))
+  $clean = [System.IO.Path]::GetFileName($nameOrPath)
+  if (-not $clean.ToLower().EndsWith($ext.ToLower())) { $cleanWithExt = $clean + $ext } else { $cleanWithExt = $clean }
+  foreach ($d in $dirs) {
+    $cand = Join-Path $d $cleanWithExt
+    if (Test-Path -LiteralPath $cand) { return $cand }
+  }
+  # Fuzzy partial filename match across Desktop/Documents/Downloads
+  $base = [System.IO.Path]::GetFileNameWithoutExtension($clean)
+  foreach ($d in $dirs) {
+    $m = Get-ChildItem -Path $d -Filter "*$base*$ext" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($m) { return $m.FullName }
+  }
+  return ''
+}
+
+function LatestDesktopDoc([string]$ext) {
+  $desk = [Environment]::GetFolderPath('Desktop')
+  $m = Get-ChildItem -Path $desk -Filter "*$ext" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($m) { return $m.FullName }
+  return ''
+}
+
 function GetOrOpenWord([string]$filePath) {
   $app = $null
   try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject('Word.Application') } catch {}
@@ -1979,15 +2007,20 @@ function GetOrOpenWord([string]$filePath) {
     $app.Visible = $true
   }
   $doc = $null
-  if ($filePath) {
-    $normTarget = [System.IO.Path]::GetFullPath($filePath).ToLower()
+  $found = FindLocalDoc $filePath '.docx'
+  if ($found) {
+    $normTarget = [System.IO.Path]::GetFullPath($found).ToLower()
     foreach ($d in $app.Documents) {
       try { if ([System.IO.Path]::GetFullPath($d.FullName).ToLower() -eq $normTarget) { $doc = $d; break } } catch {}
     }
-    if (-not $doc -and (Test-Path -LiteralPath $filePath)) { $doc = $app.Documents.Open($filePath) }
+    if (-not $doc) { $doc = $app.Documents.Open($found) }
   }
   if (-not $doc -and $app.Documents.Count -gt 0) { $doc = $app.ActiveDocument }
-  if (-not $doc) { throw 'No open or existing Word document found to edit.' }
+  if (-not $doc -and -not $filePath) {
+    $latest = LatestDesktopDoc '.docx'
+    if ($latest) { $doc = $app.Documents.Open($latest) }
+  }
+  if (-not $doc) { throw 'No open or matching Word document found to edit.' }
   $doc.Activate(); $app.Visible = $true
   return @{ app = $app; doc = $doc }
 }
@@ -2000,15 +2033,20 @@ function GetOrOpenExcel([string]$filePath) {
     $app.Visible = $true
   }
   $wb = $null
-  if ($filePath) {
-    $normTarget = [System.IO.Path]::GetFullPath($filePath).ToLower()
+  $found = FindLocalDoc $filePath '.xlsx'
+  if ($found) {
+    $normTarget = [System.IO.Path]::GetFullPath($found).ToLower()
     foreach ($w in $app.Workbooks) {
       try { if ([System.IO.Path]::GetFullPath($w.FullName).ToLower() -eq $normTarget) { $wb = $w; break } } catch {}
     }
-    if (-not $wb -and (Test-Path -LiteralPath $filePath)) { $wb = $app.Workbooks.Open($filePath) }
+    if (-not $wb) { $wb = $app.Workbooks.Open($found) }
   }
   if (-not $wb -and $app.Workbooks.Count -gt 0) { $wb = $app.ActiveWorkbook }
-  if (-not $wb) { throw 'No open or existing Excel workbook found to edit.' }
+  if (-not $wb -and -not $filePath) {
+    $latest = LatestDesktopDoc '.xlsx'
+    if ($latest) { $wb = $app.Workbooks.Open($latest) }
+  }
+  if (-not $wb) { throw 'No open or matching Excel workbook found to edit.' }
   $wb.Activate(); $app.Visible = $true
   return @{ app = $app; wb = $wb }
 }
@@ -2021,15 +2059,20 @@ function GetOrOpenPpt([string]$filePath) {
     $app.Visible = [Microsoft.Office.Core.MsoTriState]::msoTrue
   }
   $pres = $null
-  if ($filePath) {
-    $normTarget = [System.IO.Path]::GetFullPath($filePath).ToLower()
+  $found = FindLocalDoc $filePath '.pptx'
+  if ($found) {
+    $normTarget = [System.IO.Path]::GetFullPath($found).ToLower()
     foreach ($pr in $app.Presentations) {
       try { if ([System.IO.Path]::GetFullPath($pr.FullName).ToLower() -eq $normTarget) { $pres = $pr; break } } catch {}
     }
-    if (-not $pres -and (Test-Path -LiteralPath $filePath)) { $pres = $app.Presentations.Open($filePath) }
+    if (-not $pres) { $pres = $app.Presentations.Open($found) }
   }
   if (-not $pres -and $app.Presentations.Count -gt 0) { $pres = $app.ActivePresentation }
-  if (-not $pres) { throw 'No open or existing PowerPoint presentation found to edit.' }
+  if (-not $pres -and -not $filePath) {
+    $latest = LatestDesktopDoc '.pptx'
+    if ($latest) { $pres = $app.Presentations.Open($latest) }
+  }
+  if (-not $pres) { throw 'No open or matching PowerPoint presentation found to edit.' }
   return @{ app = $app; pres = $pres }
 }
 
@@ -2232,10 +2275,17 @@ switch ($p.action) {
     try { $ppt.ActiveWindow.View.GotoSlide($sn) } catch {}
     $txShapes = @()
     foreach ($sh in $sl.Shapes) {
-      try { if ($sh.HasTextFrame -and $sh.TextFrame.HasText) { $txShapes += $sh } } catch {}
+      try {
+        if ($sh.HasTextFrame -and $sh.TextFrame.HasText) {
+          $fs = [double]$sh.TextFrame.TextRange.Font.Size
+          $txShapes += [pscustomobject]@{ shape = $sh; size = $fs; top = [double]$sh.Top }
+        }
+      } catch {}
     }
-    if ($p.title -and $txShapes.Count -ge 1) { $txShapes[0].TextFrame.TextRange.Text = [string]$p.title }
-    if ($p.body -and $txShapes.Count -ge 2) { $txShapes[1].TextFrame.TextRange.Text = [string]$p.body }
+    # Sort largest font first so title ALWAYS targets the actual slide headline (not tiny kicker pill!)
+    $txShapes = $txShapes | Sort-Object -Property @{Expression='size';Descending=$true}, @{Expression='top';Ascending=$true}
+    if ($p.title -and $txShapes.Count -ge 1) { $txShapes[0].shape.TextFrame.TextRange.Text = [string]$p.title }
+    if ($p.body -and $txShapes.Count -ge 2) { $txShapes[1].shape.TextFrame.TextRange.Text = [string]$p.body }
     if ($p.notes) { try { $sl.NotesPage.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text = [string]$p.notes } catch {} }
     if ($pres.Path) { $pres.Save() }
     FocusProcess 'POWERPNT'

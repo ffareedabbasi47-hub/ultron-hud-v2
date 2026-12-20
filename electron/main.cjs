@@ -170,7 +170,11 @@ function ensurePetWindow() {
   return petWindow;
 }
 
-function sendPet(payload) {
+let petActionUntil = 0;
+let petActionText = '';
+let petActionMode = '';
+
+function sendPet(payload, fromTool = false) {
   const win = ensurePetWindow();
   if (!win || win.isDestroyed()) return;
   if (payload.visible === false) {
@@ -178,11 +182,76 @@ function sendPet(payload) {
     return;
   }
   if (payload.visible === true && !win.isVisible()) win.showInactive();
+  const now = Date.now();
+  let merged = { ...payload };
+  if (fromTool && payload.status) {
+    petActionUntil = now + (payload.mode === 'working' || payload.mode === 'thinking' ? 12000 : 3800);
+    petActionText = String(payload.status);
+    petActionMode = String(payload.mode || 'working');
+  } else if (!fromTool && now < petActionUntil && petActionText) {
+    // Protect real tool action status from being overwritten by rapid audio-level ticks!
+    merged.status = petActionText;
+    merged.mode = petActionMode;
+  }
   const send = () => {
-    if (!win.isDestroyed()) win.webContents.send('ultron:pet-data', payload);
+    if (!win.isDestroyed()) win.webContents.send('ultron:pet-data', merged);
   };
   if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
   else send();
+}
+
+const CONNECTED_APP_URLS = {
+  gmail: 'https://mail.google.com',
+  gcalendar: 'https://calendar.google.com',
+  gdrive: 'https://drive.google.com',
+  github: 'https://github.com',
+  notion: 'https://www.notion.so',
+  todoist: 'https://app.todoist.com',
+  linear: 'https://linear.app',
+  slack: 'https://app.slack.com',
+  discord: 'https://discord.com/app',
+  telegram: 'https://web.telegram.org',
+  whatsapp: 'https://web.whatsapp.com',
+  spotify: 'https://open.spotify.com',
+  chatgpt: 'https://chatgpt.com',
+};
+const connectedWindows = new Map();
+
+function yieldMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (mainWindow.isAlwaysOnTop()) mainWindow.setAlwaysOnTop(false);
+    mainWindow.blur();
+  } catch {}
+}
+
+function getOrOpenConnectedWin(id, targetUrl, title) {
+  let w = connectedWindows.get(id);
+  if (!w || w.isDestroyed()) {
+    w = new BrowserWindow({
+      width: 1120,
+      height: 760,
+      title: `${title || id} — ULTRON`,
+      backgroundColor: '#0B0F17',
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: 'persist:ultron-apps',
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    w.on('closed', () => connectedWindows.delete(id));
+    connectedWindows.set(id, w);
+  }
+  if (targetUrl && /^https:\/\//i.test(targetUrl)) {
+    w.loadURL(targetUrl);
+  }
+  yieldMainWindow();
+  w.show();
+  w.moveTop();
+  w.focus();
+  return w;
 }
 
 function ensureTopBarWindow() {
@@ -458,21 +527,7 @@ ipcMain.handle('ultron:connectors-list', () => {
 
 ipcMain.handle('ultron:connector-signin', (_e, { id, url, name }) => {
   if (!id || !url || !/^https:\/\//i.test(url)) return false;
-  const authWin = new BrowserWindow({
-    width: 980,
-    height: 700,
-    title: `Connect ${name || id} — ULTRON`,
-    backgroundColor: '#0B0F17',
-    autoHideMenuBar: true,
-    webPreferences: {
-      partition: 'persist:ultron-apps',
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  authWin.loadURL(url);
-  // Save connected state in vault so user sees live CONNECTED badge + persistent login session!
+  getOrOpenConnectedWin(id, url, name || id);
   const vault = readVault();
   if (!vault.connectors) vault.connectors = {};
   const prev = vault.connectors[id] || { enabled: true, fields: {} };
@@ -488,22 +543,9 @@ ipcMain.handle('ultron:connector-signin', (_e, { id, url, name }) => {
   return true;
 });
 
-ipcMain.handle('ultron:connector-open', (_e, { url, name }) => {
+ipcMain.handle('ultron:connector-open', (_e, { id, url, name }) => {
   if (!url || !/^https:\/\//i.test(url)) return false;
-  const appWin = new BrowserWindow({
-    width: 1120,
-    height: 760,
-    title: `${name || 'App'} — ULTRON`,
-    backgroundColor: '#0B0F17',
-    autoHideMenuBar: true,
-    webPreferences: {
-      partition: 'persist:ultron-apps',
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  appWin.loadURL(url);
+  getOrOpenConnectedWin(id || url, url, name || 'App');
   return true;
 });
 
@@ -711,95 +753,152 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       return pc.clickAt(args.x, args.y, args.button || 'left', Boolean(args.double), Boolean(args.normalized));
     }
     case 'office_word': {
-      sendPet({ mode: 'working', status: 'Word…' });
+      sendPet({ mode: 'working', status: 'Creating Word…' }, true);
+      yieldMainWindow();
       sendOverlay({ active: true });
       const res = await pc.officeWord(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Word saved' : 'Word err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Word saved' : 'Word error' }, true);
       return res;
     }
     case 'office_excel': {
-      sendPet({ mode: 'working', status: 'Excel…' });
+      sendPet({ mode: 'working', status: 'Creating Excel…' }, true);
+      yieldMainWindow();
       sendOverlay({ active: true });
       const res = await pc.officeExcel(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Excel saved' : 'Excel err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Excel saved' : 'Excel error' }, true);
       return res;
     }
     case 'office_powerpoint': {
-      sendPet({ mode: 'working', status: 'PPT…' });
+      sendPet({ mode: 'working', status: 'Creating PPT…' }, true);
+      yieldMainWindow();
       sendOverlay({ active: true });
       const res = await pc.officePowerPoint(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'PPT saved' : 'PPT err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'PPT saved' : 'PPT error' }, true);
       return res;
     }
     case 'office_outlook': {
-      sendPet({ mode: 'working', status: 'Outlook…' });
+      sendPet({ mode: 'working', status: 'Outlook…' }, true);
+      yieldMainWindow();
       const res = await officeOutlook(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Outlook ok' : 'Outlook err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Outlook ok' : 'Outlook err' }, true);
       return res;
     }
     case 'office_edit_word': {
-      sendPet({ mode: 'working', status: 'Edit Word…' });
+      sendPet({ mode: 'working', status: 'Editing Word…' }, true);
+      yieldMainWindow();
       const res = await officeEditWord(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Word updated' : 'Edit err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Word edited' : 'Word err' }, true);
       return res;
     }
     case 'office_edit_excel': {
-      sendPet({ mode: 'working', status: 'Edit Excel…' });
+      sendPet({ mode: 'working', status: 'Editing Excel…' }, true);
+      yieldMainWindow();
       const res = await officeEditExcel(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Excel updated' : 'Edit err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Excel edited' : 'Excel err' }, true);
       return res;
     }
     case 'office_edit_ppt': {
-      sendPet({ mode: 'working', status: 'Edit PPT…' });
+      sendPet({ mode: 'working', status: 'Editing PPT…' }, true);
+      yieldMainWindow();
       const res = await officeEditPpt(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'PPT updated' : 'Edit err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'PPT edited' : 'PPT err' }, true);
       return res;
     }
     case 'connector_exec': {
       const cid = String(args.connector || '').toLowerCase();
-      sendPet({ mode: 'working', status: `${cid}…` });
+      const act = String(args.action || 'open').toLowerCase();
+      const payloadArgs = args.payload && typeof args.payload === 'object' ? args.payload : args;
+      sendPet({ mode: 'working', status: `${cid}: ${act}` }, true);
       const creds = getConnectorCreds(cid);
-      const res = await execConnector(cid, args.action || 'default', args.payload || args, creds);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `${cid} ok` : `${cid} err` });
-      return res;
+      const hasApiCred = Boolean(creds.token || creds.apiKey || creds.webhookUrl);
+      const vaultRec = readVault().connectors?.[cid];
+
+      // 1) If user has a real API/OAuth token configured, try API first for headless speed!
+      if (hasApiCred) {
+        const res = await execConnector(cid, act, payloadArgs, creds);
+        if (res.ok) {
+          sendPet({ mode: 'done', status: `${cid} ok` }, true);
+          return res;
+        }
+      }
+
+      // 2) Seamless 1-Click Sign-In Session fallback (Gmail, Calendar, Drive, GitHub, Notion, etc.!)
+      const baseUrl = vaultRec?.signInUrl || CONNECTED_APP_URLS[cid];
+      if (baseUrl && (vaultRec?.signedIn || act === 'open' || act === 'read_page' || act === 'compose_email' || act === 'send_email' || act === 'list_inbox')) {
+        let targetUrl = baseUrl;
+        if (cid === 'gmail' && (act === 'compose_email' || act === 'send_email')) {
+          const to = encodeURIComponent(String(payloadArgs.to || ''));
+          const su = encodeURIComponent(String(payloadArgs.subject || ''));
+          const body = encodeURIComponent(String(payloadArgs.body || ''));
+          targetUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${su}&body=${body}`;
+        }
+        const win = getOrOpenConnectedWin(cid, act === 'read_page' && connectedWindows.has(cid) ? '' : targetUrl, cid.toUpperCase());
+        if (act === 'read_page' || act === 'list_inbox' || act === 'list_events') {
+          await new Promise((r) => setTimeout(r, 1600));
+          try {
+            const page = await win.webContents.executeJavaScript(`({ title: document.title, url: location.href, text: (document.body.innerText || '').replace(/\\s+/g,' ').slice(0, 3500) })`);
+            sendPet({ mode: 'done', status: `Read ${cid}` }, true);
+            return { ok: true, connector: cid, mode: 'signed-in-browser', ...page };
+          } catch (err) {
+            sendPet({ mode: 'done', status: `Opened ${cid}` }, true);
+            return { ok: true, connector: cid, opened: targetUrl, note: err.message };
+          }
+        }
+        sendPet({ mode: 'done', status: `Opened ${cid}` }, true);
+        return { ok: true, connector: cid, mode: 'signed-in-browser', opened: targetUrl, note: cid === 'gmail' && (act === 'compose_email' || act === 'send_email') ? 'Pre-filled Gmail compose opened on top for instant Send!' : `Opened signed-in ${cid} on top!` };
+      }
+
+      sendPet({ mode: 'error', status: `${cid} not set` }, true);
+      return { ok: false, error: `${cid} is not connected yet. Open Settings → Connectors and click Sign in.` };
     }
     case 'focus_window': {
-      sendPet({ mode: 'working', status: `Focus…` });
+      sendPet({ mode: 'working', status: `Focus ${String(args.name || '').slice(0, 10)}` }, true);
+      yieldMainWindow();
       return pc.focusWindow(args.name);
     }
     case 'manage_file': {
-      sendPet({ mode: 'working', status: `File…` });
+      sendPet({ mode: 'working', status: `File: ${args.action || ''}` }, true);
       const res = pc.manageFile(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'File ok' : 'File err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'File ok' : 'File err' }, true);
       return res;
     }
     case 'ui_elements': {
-      sendPet({ mode: 'thinking', status: 'Scanning…' });
+      sendPet({ mode: 'thinking', status: 'Scanning UI…' }, true);
       return pc.uiElements(args);
     }
     case 'click_element': {
-      sendPet({ mode: 'working', status: `Click: ${String(args.name || '').slice(0, 12)}` });
+      sendPet({ mode: 'working', status: `Click: ${String(args.name || '').slice(0, 10)}` }, true);
       const res = await pc.clickElement(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Clicked' : 'Not found' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Clicked' : 'Not found' }, true);
       return res;
     }
     case 'windows_setting': {
-      sendPet({ mode: 'working', status: 'Setting…' });
+      const act = String(args.action || '').toLowerCase();
+      sendPet({ mode: 'working', status: act === 'close_all_windows' ? 'Closing all…' : act === 'app_close' ? `Closing ${String(args.value || '').slice(0, 8)}` : `Setting…` }, true);
+      if (act.endsWith('_open')) yieldMainWindow();
       const res = await pc.windowsSetting(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Done' : 'Set err' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Done' : 'Set err' }, true);
       return res;
     }
     case 'scroll': return pc.scrollWheel(args.delta);
     case 'type_text': return pc.typeText(args.text);
     case 'press_hotkey': return pc.pressHotkey(args.keys);
     case 'open_app': {
-      sendPet({ mode: 'working', status: `Open ${String(args.target || '').slice(0, 10)}` });
-      return pc.openTarget(args.target);
+      const tgt = String(args.target || '');
+      sendPet({ mode: 'working', status: `Open ${tgt.slice(0, 10)}` }, true);
+      yieldMainWindow();
+      const res = await pc.openTarget(tgt);
+      // Force newly launched app right ON TOP of ULTRON!
+      setTimeout(() => {
+        if (tgt && !/^https?:/i.test(tgt)) pc.focusWindow(tgt.replace(/\.exe$/i, '')).catch(() => {});
+      }, 450);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? `Opened ${tgt.slice(0, 9)}` : 'Open err' }, true);
+      return res;
     }
     case 'run_command': {
-      sendPet({ mode: 'working', status: 'Running…' });
+      sendPet({ mode: 'working', status: 'Running cmd…' }, true);
       const res = await pc.runShell(args.command);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Done' : 'Failed' });
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Cmd done' : 'Cmd err' }, true);
       return res;
     }
     case 'list_files': return pc.listFiles(args.path);

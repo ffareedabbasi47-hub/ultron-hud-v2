@@ -597,11 +597,31 @@ async function windowsSetting({ action = '', value = '' } = {}) {
     return r.ok ? { ok: true, length: val.length } : { ok: false, error: r.error };
   }
 
+  if (act === 'close_all_windows' || act === 'close_all') {
+    const r = await runFastValue(`$skip = @('ULTRON','explorer','dwm','TextInputHost','ApplicationFrameHost','SearchHost','ShellExperienceHost','StartMenuExperienceHost','SystemSettings'); $closed = 0; Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle.Trim() -ne '' -and ($skip -notcontains $_.ProcessName) } | ForEach-Object { if ($_.CloseMainWindow()) { $closed++ } }; "$closed"`, 6000);
+    return r.ok ? { ok: true, action: act, closedCount: Number(r.value) || 0 } : { ok: false, error: r.error };
+  }
+
   if (act === 'app_close') {
-    const safe = String(val || '').replace(/\.exe$/i, '').replace(/'/g, "''");
+    const aliases = {
+      word: 'winword', 'ms word': 'winword',
+      excel: 'excel', 'ms excel': 'excel',
+      ppt: 'powerpnt', powerpoint: 'powerpnt', 'ms powerpoint': 'powerpnt',
+      vscode: 'code', 'vs code': 'code',
+      chrome: 'chrome', 'google chrome': 'chrome',
+      edge: 'msedge',
+      notepad: 'notepad',
+      calculator: 'CalculatorApp', calc: 'CalculatorApp',
+      spotify: 'spotify', whatsapp: 'whatsapp',
+      outlook: 'outlook', paint: 'mspaint',
+      explorer: 'explorer', terminal: 'WindowsTerminal',
+    };
+    const key = val.toLowerCase().replace(/\.exe$/i, '').trim();
+    const mapped = aliases[key] || key;
+    const safe = mapped.replace(/'/g, "''");
     if (!safe) return { ok: false, error: 'App name required' };
-    const r = await runFast(`$p = Get-Process -Name '*${safe}*' -ErrorAction SilentlyContinue; if (-not $p) { throw 'Process not found' }; $p | ForEach-Object { $_.CloseMainWindow() | Out-Null }`, 4000);
-    return r.ok ? { ok: true, closed: val } : { ok: false, error: r.error };
+    const r = await runFastValue(`$procs = Get-Process | Where-Object { $_.ProcessName -ne 'ULTRON' -and ($_.ProcessName -like '*${safe}*' -or ($_.MainWindowTitle -and $_.MainWindowTitle -like '*${safe}*')) }; if (-not $procs) { throw 'App not running' }; $cnt = 0; foreach ($p in $procs) { if ($p.CloseMainWindow()) { $cnt++ } }; if ($cnt -eq 0) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; $cnt = @($procs).Count }; "$cnt"`, 5000);
+    return r.ok ? { ok: true, closed: val, count: Number(r.value) || 1 } : { ok: false, error: r.error };
   }
 
   return { ok: false, error: `Unknown windows_setting action: ${action}` };
