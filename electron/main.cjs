@@ -444,14 +444,43 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       });
       return pc.clickAt(args.x, args.y, args.button || 'left', Boolean(args.double), Boolean(args.normalized));
     }
-    case 'office_word': return pc.officeWord(args);
-    case 'office_excel': return pc.officeExcel(args);
-    case 'office_powerpoint': return pc.officePowerPoint(args);
+    case 'office_word': {
+      sendOverlay({ active: true, status: 'WORD • DESIGNING LIVE…' });
+      const res = await pc.officeWord(args);
+      sendOverlay({ active: true, status: res.ok ? `SAVED: ${path.basename(res.path)}` : 'WORD ERROR' });
+      return res;
+    }
+    case 'office_excel': {
+      sendOverlay({ active: true, status: 'EXCEL • BUILDING DASHBOARD…' });
+      const res = await pc.officeExcel(args);
+      sendOverlay({ active: true, status: res.ok ? `SAVED: ${path.basename(res.path)}` : 'EXCEL ERROR' });
+      return res;
+    }
+    case 'office_powerpoint': {
+      sendOverlay({ active: true, status: 'POWERPOINT • DESIGNING SLIDES…' });
+      const res = await pc.officePowerPoint(args);
+      sendOverlay({ active: true, status: res.ok ? `SAVED: ${path.basename(res.path)}` : 'PPT ERROR' });
+      return res;
+    }
+    case 'focus_window': {
+      sendOverlay({ active: true, status: `FOCUS • ${String(args.name || '').toUpperCase()}` });
+      return pc.focusWindow(args.name);
+    }
+    case 'manage_file': {
+      sendOverlay({ active: true, status: `FILE • ${String(args.action || '').toUpperCase()}` });
+      return pc.manageFile(args);
+    }
     case 'scroll': return pc.scrollWheel(args.delta);
     case 'type_text': return pc.typeText(args.text);
     case 'press_hotkey': return pc.pressHotkey(args.keys);
-    case 'open_app': return pc.openTarget(args.target);
-    case 'run_command': return pc.runShell(args.command);
+    case 'open_app': {
+      sendOverlay({ active: true, status: `OPENING • ${String(args.target || '').toUpperCase()}` });
+      return pc.openTarget(args.target);
+    }
+    case 'run_command': {
+      sendOverlay({ active: true, status: 'RUNNING COMMAND…' });
+      return pc.runShell(args.command);
+    }
     case 'list_files': return pc.listFiles(args.path);
     case 'read_file': return pc.readFileText(args.path);
     case 'write_file': return pc.writeFileText(args.path, args.content);

@@ -511,7 +511,7 @@ export default function App() {
           screenDataUrl: freshFrame,
           shouldAbort: () => abortAgentRef.current,
           onToolStep: (step) => {
-            if (!step.result && ['open_app', 'click_at', 'type_text', 'highlight_on_screen', 'capture_screen'].includes(step.tool)) {
+            if (!step.result && ['open_app', 'focus_window', 'click_at', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'manage_file', 'run_command'].includes(step.tool)) {
               triggerAutoSkydive(`ULTRON • ${step.tool.toUpperCase()}`);
             }
             const detail = Object.entries(step.args).map(([k, v]) => `${k}: ${String(v).slice(0, 28)}`).join(' • ') || 'Running';

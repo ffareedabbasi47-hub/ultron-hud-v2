@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "5.2.1",
-  "description": "ULTRON v5.2.1 — Fixed Live Voice END_SENSITIVITY_LOW, 4K Crisp 96k-Grain OpenUltron Models, Clean Button Spacing & High-Contrast Multi-Theme HUD",
+  "version": "5.3.0",
+  "description": "ULTRON v5.3.0 — Pro MS Office Studio (Word/Excel/PowerPoint Designer), Live Visible Execution, Verified Save, Parallel Tools & Concise 3-4 Line Replies",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

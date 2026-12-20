@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { shell } = require('electron');
+const { officeWord, officeExcel, officePowerPoint } = require('./officeSkills.cjs');
 
 function escapeSendKeys(text) {
   return String(text).replace(/([+^%~(){}[\]])/g, '{$1}');
@@ -146,106 +147,80 @@ function resolveDocPath(filePath, defaultName) {
 }
 
 // =========================================================================
-// REAL MS OFFICE SKILLS (Word, Excel, PowerPoint via Native Windows COM)
+// MS OFFICE STUDIO SKILLS moved to electron/officeSkills.cjs
+// (Pro Word / Excel Dashboard / 16:9 PowerPoint Designer + Live Foreground + Verified Save)
 // =========================================================================
-async function officeWord({ filePath, title = 'Document', content = '', append = false, openAfter = true }) {
-  const outPath = resolveDocPath(filePath, `ULTRON_${Date.now()}.docx`).replace(/'/g, "''");
-  const safeTitle = String(title || '').replace(/'/g, "''");
-  const safeBody = String(content || '').replace(/'/g, "''");
-  const openExisting = append && fs.existsSync(outPath.replace(/''/g, "'"));
 
+async function focusWindow(name) {
+  const safe = String(name || '').replace(/'/g, "''");
+  if (!safe) return { ok: false, error: 'Window name required' };
   const ps = `
-$ErrorActionPreference = 'Stop'
-$word = New-Object -ComObject Word.Application
-$word.Visible = ${openAfter ? '$true' : '$false'}
-${openExisting ? `$doc = $word.Documents.Open('${outPath}')` : `$doc = $word.Documents.Add()`}
-$sel = $word.Selection
-${openExisting ? `$sel.EndKey(6) | Out-Null; $sel.TypeParagraph()` : ''}
-${safeTitle ? `$sel.Font.Size = 18; $sel.Font.Bold = 1; $sel.TypeText('${safeTitle}'); $sel.TypeParagraph(); $sel.Font.Size = 11; $sel.Font.Bold = 0;` : ''}
-$sel.TypeText('${safeBody}')
-$doc.SaveAs2('${outPath}')
-${openAfter ? '' : '$doc.Close(); $word.Quit();'}
-Write-Output "SAVED:${outPath}"
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class UFocus {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@ -ErrorAction SilentlyContinue
+$p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like '*${safe}*' -or $_.MainWindowTitle -like '*${safe}*') } | Select-Object -First 1
+if (-not $p) { throw "Window not found: ${safe}" }
+[UFocus]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
+[UFocus]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+Write-Output "$($p.ProcessName)|$($p.MainWindowTitle)"
 `;
-  const r = await runPowerShell(ps, 35000);
-  if (r.ok) return { ok: true, app: 'Word', path: outPath.replace(/''/g, "'"), opened: Boolean(openAfter) };
-  // Honest fallback if MS Word isn't installed
-  return { ok: false, app: 'Word', error: r.stderr || 'Microsoft Word COM unavailable (is MS Office installed?)' };
+  const r = await runPowerShell(ps, 6000);
+  return r.ok
+    ? { ok: true, window: r.stdout.trim() }
+    : { ok: false, error: r.stderr || `Window not found: ${name}` };
 }
 
-async function officeExcel({ filePath, sheetName = 'Sheet1', rows = [], openAfter = true }) {
-  const outPath = resolveDocPath(filePath, `ULTRON_${Date.now()}.xlsx`).replace(/'/g, "''");
-  const tmpJson = path.join(os.tmpdir(), `ultron_xlsx_${Date.now()}.json`);
-  const normalizedRows = Array.isArray(rows) ? rows : [];
-  fs.writeFileSync(tmpJson, JSON.stringify(normalizedRows), 'utf-8');
-  const safeJson = tmpJson.replace(/'/g, "''");
-  const safeSheet = String(sheetName || 'Sheet1').replace(/'/g, "''");
-
-  const ps = `
-$ErrorActionPreference = 'Stop'
-$data = Get-Content -Raw -Path '${safeJson}' -Encoding UTF8 | ConvertFrom-Json
-$excel = New-Object -ComObject Excel.Application
-$excel.Visible = ${openAfter ? '$true' : '$false'}
-$excel.DisplayAlerts = $false
-$wb = $excel.Workbooks.Add()
-$ws = $wb.Worksheets.Item(1)
-$ws.Name = '${safeSheet}'
-for ($r = 0; $r -lt $data.Count; $r++) {
-  $row = $data[$r]
-  for ($c = 0; $c -lt $row.Count; $c++) {
-    $val = [string]$row[$c]
-    if ($val.StartsWith('=')) {
-      $ws.Cells.Item($r + 1, $c + 1).Formula = $val
-    } else {
-      $ws.Cells.Item($r + 1, $c + 1).Value2 = $row[$c]
+function manageFile({ action, targetPath, destPath }) {
+  try {
+    const home = os.homedir();
+    const norm = (p) => {
+      const s = String(p || '').trim().replace(/^%USERPROFILE%/i, home).replace(/^~(?=[\\/]|$)/, home);
+      if (!s) return '';
+      if (!path.isAbsolute(s) && !s.includes('/') && !s.includes('\\')) return path.join(home, 'Desktop', s);
+      return path.resolve(s);
+    };
+    const act = String(action || '').toLowerCase();
+    const src = norm(targetPath);
+    const dst = norm(destPath);
+    if (!src) return { ok: false, error: 'targetPath is required' };
+    if (act === 'mkdir') {
+      fs.mkdirSync(src, { recursive: true });
+      return { ok: true, action: 'mkdir', path: src };
     }
-    if ($r -eq 0) { $ws.Cells.Item(1, $c + 1).Font.Bold = $true }
+    if (act === 'copy') {
+      if (!dst) return { ok: false, error: 'destPath required for copy' };
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.cpSync(src, dst, { recursive: true });
+      return { ok: true, action: 'copy', from: src, to: dst };
+    }
+    if (act === 'move' || act === 'rename') {
+      if (!dst) return { ok: false, error: 'destPath required for move/rename' };
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.renameSync(src, dst);
+      return { ok: true, action: act, from: src, to: dst };
+    }
+    if (act === 'delete') {
+      fs.rmSync(src, { recursive: true, force: true });
+      return { ok: true, action: 'delete', path: src };
+    }
+    if (act === 'reveal') {
+      shell.showItemInFolder(src);
+      return { ok: true, action: 'reveal', path: src };
+    }
+    if (act === 'exists') {
+      const exists = fs.existsSync(src);
+      const sizeKB = exists && fs.statSync(src).isFile() ? Math.round((fs.statSync(src).size / 1024) * 10) / 10 : undefined;
+      return { ok: true, exists, path: src, sizeKB };
+    }
+    return { ok: false, error: `Unknown file action: ${action}` };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
-}
-$ws.Columns.AutoFit() | Out-Null
-$wb.SaveAs('${outPath}')
-${openAfter ? '' : '$wb.Close(); $excel.Quit();'}
-Remove-Item -Path '${safeJson}' -Force -ErrorAction SilentlyContinue
-Write-Output "SAVED:${outPath}"
-`;
-  const r = await runPowerShell(ps, 40000);
-  if (r.ok) return { ok: true, app: 'Excel', path: outPath.replace(/''/g, "'"), rowCount: normalizedRows.length, opened: Boolean(openAfter) };
-  try { fs.unlinkSync(tmpJson); } catch {}
-  return { ok: false, app: 'Excel', error: r.stderr || 'Microsoft Excel COM unavailable (is MS Office installed?)' };
-}
-
-async function officePowerPoint({ filePath, slides = [], openAfter = true }) {
-  const outPath = resolveDocPath(filePath, `ULTRON_${Date.now()}.pptx`).replace(/'/g, "''");
-  const tmpJson = path.join(os.tmpdir(), `ultron_pptx_${Date.now()}.json`);
-  const normalizedSlides = Array.isArray(slides) && slides.length ? slides : [{ title: 'Presentation', body: 'Created by ULTRON' }];
-  fs.writeFileSync(tmpJson, JSON.stringify(normalizedSlides), 'utf-8');
-  const safeJson = tmpJson.replace(/'/g, "''");
-
-  const ps = `
-$ErrorActionPreference = 'Stop'
-$slides = Get-Content -Raw -Path '${safeJson}' -Encoding UTF8 | ConvertFrom-Json
-$ppt = New-Object -ComObject PowerPoint.Application
-$ppt.Visible = [Microsoft.Office.Core.MsoTriState]::msoTrue
-$pres = $ppt.Presentations.Add()
-for ($i = 0; $i -lt $slides.Count; $i++) {
-  $layout = if ($i -eq 0) { 1 } else { 2 }
-  $slide = $pres.Slides.Add($i + 1, $layout)
-  $sTitle = [string]$slides[$i].title
-  $sBody = [string]$slides[$i].body
-  $slide.Shapes.Title.TextFrame.TextRange.Text = $sTitle
-  if ($slide.Shapes.Count -ge 2) {
-    $slide.Shapes.Item(2).TextFrame.TextRange.Text = $sBody
-  }
-}
-$pres.SaveAs('${outPath}')
-${openAfter ? '' : '$pres.Close(); $ppt.Quit();'}
-Remove-Item -Path '${safeJson}' -Force -ErrorAction SilentlyContinue
-Write-Output "SAVED:${outPath}"
-`;
-  const r = await runPowerShell(ps, 45000);
-  if (r.ok) return { ok: true, app: 'PowerPoint', path: outPath.replace(/''/g, "'"), slideCount: normalizedSlides.length, opened: Boolean(openAfter) };
-  try { fs.unlinkSync(tmpJson); } catch {}
-  return { ok: false, app: 'PowerPoint', error: r.stderr || 'Microsoft PowerPoint COM unavailable (is MS Office installed?)' };
 }
 
 let prevCpu = os.cpus();
@@ -326,8 +301,8 @@ async function clickAt(x, y, button = 'left', isDouble = false, normalized = fal
     ? `$px = [int][math]::Round((${xv} / 1000.0) * [UInput]::GetSystemMetrics(0)); $py = [int][math]::Round((${yv} / 1000.0) * [UInput]::GetSystemMetrics(1));`
     : `$px = ${Math.round(xv)}; $py = ${Math.round(yv)};`;
   const clickSeq = isDouble
-    ? `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 40; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0); Start-Sleep -Milliseconds 45; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`
-    : `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 40; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`;
+    ? `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 15; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0); Start-Sleep -Milliseconds 20; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`
+    : `[UInput]::SetCursorPos($px, $py) | Out-Null; Start-Sleep -Milliseconds 15; [UInput]::mouse_event(${down},0,0,0,0); [UInput]::mouse_event(${up},0,0,0,0)`;
   const r = await runFast(`${pos} ${clickSeq}`);
   return { ok: r.ok, x: xv, y: yv, normalized, button, double: isDouble, error: r.error };
 }
@@ -451,7 +426,10 @@ function readFileText(filePath) {
 
 function writeFileText(filePath, content) {
   try {
-    const resolved = path.resolve(filePath);
+    const raw = String(filePath || '').trim().replace(/^%USERPROFILE%/i, os.homedir()).replace(/^~(?=[\\/]|$)/, os.homedir());
+    const resolved = !path.isAbsolute(raw) && !raw.includes('/') && !raw.includes('\\')
+      ? path.join(os.homedir(), 'Desktop', raw || `ULTRON_${Date.now()}.txt`)
+      : path.resolve(raw);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     fs.writeFileSync(resolved, String(content || ''), 'utf-8');
     return { ok: true, path: resolved, bytes: Buffer.byteLength(String(content || ''), 'utf-8') };
@@ -471,6 +449,8 @@ module.exports = {
   listFiles,
   readFileText,
   writeFileText,
+  manageFile,
+  focusWindow,
   getSystemInfo,
   getOpenWindows,
   officeWord,
