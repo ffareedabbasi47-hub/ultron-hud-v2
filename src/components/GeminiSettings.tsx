@@ -34,6 +34,7 @@ interface GeminiSettingsViewProps {
   statusMessage: string;
   testing: boolean;
   liveModels: LiveModelInfo[];
+  bidiModels: LiveModelInfo[];
   settings: GeminiSettings;
   onSaveKey: (key: string) => void;
   onTestConnection: (key: string) => void;
@@ -86,6 +87,7 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
   statusMessage,
   testing,
   liveModels,
+  bidiModels,
   settings,
   onSaveKey,
   onTestConnection,
@@ -323,9 +325,11 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
                 <Cpu className="pointer-events-none w-4 h-4 text-[rgb(var(--ultron-cyan-rgb))] absolute right-3 top-1/2 -translate-y-1/2" />
               </div>
               <p className="text-[10.5px] text-[#7F8B99] mt-2">
-                {liveModels.length
-                  ? `${liveModels.length} live models loaded directly from your Gemini API key.`
-                  : 'Click Test Connection to fetch all active models on your API key.'}
+                {bidiModels.length
+                  ? `Live Voice: ${settings.liveModel || bidiModels[0].id} (${bidiModels.length} real-time WS)`
+                  : liveModels.length
+                  ? `${liveModels.length} text/vision models loaded (auto-fallback active).`
+                  : 'Click Test Connection to fetch all live models on your API key.'}
               </p>
             </div>
           </div>
@@ -333,10 +337,10 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
           {/* Capability Toggles */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
-              { key: 'voiceReplyTts' as const, title: 'Voice Reply (TTS)', desc: 'Speak answers out loud', icon: Speech },
-              { key: 'liveScreenVision' as const, title: 'Live Screen Vision', desc: 'Attach desktop frame', icon: Monitor },
+              { key: 'autoSkydive' as const, title: 'Auto-Skydive Mode', desc: 'Auto overlay + mini pill on tasks', icon: Monitor },
+              { key: 'liveScreenVision' as const, title: 'Live Screen Stream', desc: 'Stream desktop to Live Voice', icon: Monitor },
               { key: 'voiceInterrupt' as const, title: 'Voice Barge-In', desc: 'Interrupt mid-sentence', icon: Mic },
-              { key: 'cursorControl' as const, title: 'Pilot Execution', desc: 'Direct no-click actions', icon: MousePointerClick },
+              { key: 'cursorControl' as const, title: 'Full PC Execution', desc: 'Direct zero-click tools', icon: MousePointerClick },
               { key: 'soundEffects' as const, title: 'Micro-SFX Pack', desc: 'Subtle J.A.R.V.I.S. chimes', icon: Volume2 },
               { key: 'alwaysOnTop' as const, title: 'Always On Top', desc: 'Pin above desktop apps', icon: Pin },
             ].map((card) => {

@@ -13,7 +13,7 @@ export interface AgentToolStep {
   result?: Record<string, unknown>;
 }
 
-const PC_TOOL_DECLARATIONS = [
+export const PC_TOOL_DECLARATIONS = [
   {
     name: 'capture_screen',
     description: 'Capture a live screenshot of the user real Windows desktop to inspect what is currently visible.',
@@ -170,9 +170,12 @@ function scoreModel(id: string): number {
  * Fetches the REAL active models enabled for the user's own Gemini API key.
  * Zero hardcoded dead models!
  */
-export async function fetchLiveGeminiModels(apiKey: string): Promise<LiveModelInfo[]> {
+export async function fetchLiveGeminiModels(apiKey: string): Promise<{
+  models: LiveModelInfo[];
+  liveModels: LiveModelInfo[];
+}> {
   const cleanKey = apiKey.trim();
-  if (!cleanKey) return [];
+  if (!cleanKey) return { models: [], liveModels: [] };
   const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}&pageSize=100`;
   const res = await fetch(url);
   if (!res.ok) {
@@ -187,52 +190,82 @@ export async function fetchLiveGeminiModels(apiKey: string): Promise<LiveModelIn
     supportedGenerationMethods?: string[];
   }> = Array.isArray(data?.models) ? data.models : [];
 
-  const filtered = raw
-    .filter((m) => {
-      const id = (m.name || '').replace(/^models\//, '').toLowerCase();
-      const methods = m.supportedGenerationMethods || [];
-      if (!methods.includes('generateContent')) return false;
-      if (!id.includes('gemini')) return false;
-      if (/embedding|imagen|veo|lyria|aqa|tts|audio-only|robotics|computer-use-001|gemini-1\.|gemini-2\.0/.test(id)) {
-        return false;
-      }
-      return true;
-    })
-    .map((m) => {
-      const id = (m.name || '').replace(/^models\//, '');
-      return {
-        id,
-        displayName: m.displayName || id,
-        description: m.description,
-      };
-    });
+  const liveModels: LiveModelInfo[] = [];
+  const models: LiveModelInfo[] = [];
 
-  filtered.sort((a, b) => scoreModel(b.id) - scoreModel(a.id));
-  return filtered;
+  for (const m of raw) {
+    const id = (m.name || '').replace(/^models\//, '');
+    const low = id.toLowerCase();
+    const methods = m.supportedGenerationMethods || [];
+    if (!low.includes('gemini')) continue;
+    if (/embedding|imagen|veo|lyria|aqa|tts|robotics|gemini-1\.|gemini-2\.0/.test(low)) continue;
+
+    const supportsLive = methods.includes('bidiGenerateContent') || low.includes('live') || low.includes('native-audio');
+    if (supportsLive && methods.includes('bidiGenerateContent')) {
+      liveModels.push({ id, displayName: m.displayName || id, description: m.description, supportsLive: true });
+    }
+    if (methods.includes('generateContent')) {
+      models.push({ id, displayName: m.displayName || id, description: m.description, supportsLive });
+    }
+  }
+
+  models.sort((a, b) => scoreModel(b.id) - scoreModel(a.id));
+  liveModels.sort((a, b) => scoreModel(b.id) - scoreModel(a.id));
+  return { models, liveModels };
 }
 
 export async function testGeminiConnection(
   apiKey: string,
   preferredModel?: string
-): Promise<{ ok: boolean; latencyMs: number; message: string; models: LiveModelInfo[]; selectedModel: string }> {
+): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  models: LiveModelInfo[];
+  liveModels: LiveModelInfo[];
+  selectedModel: string;
+  selectedLiveModel: string;
+}> {
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
-    return { ok: false, latencyMs: 0, message: 'Enter your Gemini API key first.', models: [], selectedModel: '' };
+    return {
+      ok: false,
+      latencyMs: 0,
+      message: 'Enter your Gemini API key first.',
+      models: [],
+      liveModels: [],
+      selectedModel: '',
+      selectedLiveModel: '',
+    };
   }
   const start = performance.now();
   try {
-    const models = await fetchLiveGeminiModels(cleanKey);
-    if (!models.length) {
+    const { models, liveModels } = await fetchLiveGeminiModels(cleanKey);
+    if (!models.length && !liveModels.length) {
       return {
         ok: false,
         latencyMs: Math.round(performance.now() - start),
-        message: 'Key responded, but no active Gemini generateContent models were returned.',
+        message: 'Key responded, but no active Gemini models were returned.',
         models: [],
+        liveModels: [],
         selectedModel: '',
+        selectedLiveModel: '',
       };
     }
-    const chosen =
-      (preferredModel && models.find((m) => m.id === preferredModel)?.id) || models[0].id;
+    const chosen = (preferredModel && models.find((m) => m.id === preferredModel)?.id) || models[0]?.id || '';
+    const chosenLive = liveModels[0]?.id || '';
+
+    if (!chosen) {
+      return {
+        ok: true,
+        latencyMs: Math.round(performance.now() - start),
+        message: `Live ready • ${chosenLive}`,
+        models,
+        liveModels,
+        selectedModel: '',
+        selectedLiveModel: chosenLive,
+      };
+    }
 
     const genUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosen)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
     const res = await fetch(genUrl, {
@@ -251,15 +284,21 @@ export async function testGeminiConnection(
         latencyMs,
         message: errBody?.error?.message || `HTTP ${res.status} on ${chosen}`,
         models,
+        liveModels,
         selectedModel: chosen,
+        selectedLiveModel: chosenLive,
       };
     }
     return {
       ok: true,
       latencyMs,
-      message: `Live • ${chosen} (${models.length} active models fetched)`,
+      message: chosenLive
+        ? `Live Voice: ${chosenLive} • Text: ${chosen}`
+        : `Connected: ${chosen} (${models.length} models loaded)`,
       models,
+      liveModels,
       selectedModel: chosen,
+      selectedLiveModel: chosenLive,
     };
   } catch (err) {
     return {
@@ -267,7 +306,9 @@ export async function testGeminiConnection(
       latencyMs: Math.round(performance.now() - start),
       message: err instanceof Error ? err.message : 'Network error',
       models: [],
+      liveModels: [],
       selectedModel: '',
+      selectedLiveModel: '',
     };
   }
 }

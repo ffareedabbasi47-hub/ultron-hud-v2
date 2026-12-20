@@ -51,6 +51,7 @@ export interface LiveModelInfo {
   id: string;
   displayName: string;
   description?: string;
+  supportsLive?: boolean;
 }
 
 export interface OverlayPayload {
@@ -63,11 +64,13 @@ export interface OverlayPayload {
 
 export interface GeminiSettings {
   model: string;
+  liveModel: string;
   liveScreenVision: boolean;
   cursorControl: boolean;
   voiceInterrupt: boolean;
   handsFreeVoice: boolean;
   voiceReplyTts: boolean;
+  autoSkydive: boolean;
   soundEffects: boolean;
   theme: ThemePreset;
   avatarMode: AvatarMode;

@@ -46,6 +46,9 @@ interface CommandCenterProps {
   onLaunchSkydive: () => void;
   onCaptureFrame: () => void;
   onOpenSettings: () => void;
+  liveActive: boolean;
+  liveDetail: string;
+  onToggleLive: () => void;
 }
 
 const STATE_LABEL: Record<CoreState, string> = {
@@ -76,6 +79,9 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
   onLaunchSkydive,
   onCaptureFrame,
   onOpenSettings,
+  liveActive,
+  liveDetail,
+  onToggleLive,
 }) => {
   return (
     <div className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-5 pt-3 pb-1">
@@ -267,9 +273,21 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           </div>
 
           <div className="mt-3 flex items-center gap-2.5 flex-wrap justify-center">
-            <MagneticButton variant="primary" size="sm" onClick={onLaunchSkydive}>
+            <MagneticButton
+              variant={liveActive ? 'danger' : 'primary'}
+              size="sm"
+              onClick={onToggleLive}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  liveActive ? 'bg-white animate-pulse' : 'bg-[#090B0E]'
+                }`}
+              />
+              {liveActive ? `END LIVE • ${liveDetail || 'ACTIVE'}` : 'GO LIVE VOICE'}
+            </MagneticButton>
+            <MagneticButton variant="glass" size="sm" onClick={onLaunchSkydive}>
               <Crosshair className="w-3.5 h-3.5" />
-              Open Real Skydive
+              Skydive Console
             </MagneticButton>
             {!apiConnected && (
               <MagneticButton variant="glass" size="sm" onClick={onOpenSettings}>

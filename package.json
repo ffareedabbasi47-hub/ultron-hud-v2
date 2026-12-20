@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "3.1.0",
-  "description": "ULTRON v3.1 — Real OpenUltron 90k-Particle 3D Humanoid, Click-Through Skydive Overlay & Live Gemini Models",
+  "version": "4.0.0",
+  "description": "ULTRON v4.0 — Real-Time Gemini Live Voice WebSocket, Auto-Skydive Overlay & OpenUltron 3D Humanoid",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {
