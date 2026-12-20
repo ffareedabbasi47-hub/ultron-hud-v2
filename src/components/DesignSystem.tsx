@@ -84,22 +84,12 @@ export const DesignSystem: React.FC<DesignSystemProps> = ({
                       : 'border-white/[0.08]'
                   }`}
                 >
-                  {avatarMode === 'humanoid' ? (
-                    <HumanoidCore
-                      state={s.id}
-                      theme={theme}
-                      size={126}
-                      audioLevel={s.id === 'listening' ? 0.72 : 0.2}
-                      speaking={s.id === 'approval'}
-                    />
-                  ) : (
-                    <ArcCore
-                      state={s.id}
-                      theme={theme}
-                      size={126}
-                      audioLevel={s.id === 'listening' ? 0.68 : 0.2}
-                    />
-                  )}
+                  <ArcCore
+                    state={s.id}
+                    theme={theme}
+                    size={126}
+                    audioLevel={s.id === 'listening' ? 0.68 : 0.2}
+                  />
                   <p className="font-mono text-[12px] font-semibold tracking-[0.14em] text-[#F4F6F9] mt-1">
                     {s.title}
                   </p>

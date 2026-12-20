@@ -49,11 +49,7 @@ export const MiniCompanion: React.FC<MiniCompanionProps> = ({
           title="Expand ULTRON HUD"
           className="app-no-drag shrink-0 rounded-full cursor-pointer border border-white/10 bg-black/30 p-0.5 hover:border-[rgba(var(--ultron-accent-rgb),0.55)] transition-colors"
         >
-          {avatarMode === 'humanoid' ? (
-            <HumanoidCore state={coreState} theme={theme} size={62} audioLevel={audioLevel} speaking={speaking} />
-          ) : (
-            <ArcCore state={coreState} theme={theme} size={62} audioLevel={audioLevel} />
-          )}
+          <ArcCore state={coreState} theme={theme} size={62} audioLevel={audioLevel} />
         </button>
 
         <div className="flex-1 min-w-0">

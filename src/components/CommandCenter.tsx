@@ -79,6 +79,17 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
 }) => {
   return (
     <div className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-5 pt-3 pb-1">
+      {/* Full-bleed OpenUltron 90k-particle 3D Sentinel Humanoid Backdrop */}
+      {avatarMode === 'humanoid' && (
+        <HumanoidCore
+          state={coreState}
+          theme={theme}
+          audioLevel={audioLevel}
+          speaking={speaking}
+          fullBleed
+        />
+      )}
+
       {/* Top Row: Avatar Toggle + REAL State & Model Status */}
       <div className="flex items-center justify-center gap-2.5 flex-wrap z-10">
         <div className="inline-flex items-center p-0.5 rounded-full bg-white/[0.04] border border-white/12">
@@ -102,7 +113,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                     className="absolute inset-0 rounded-full border border-[rgba(var(--ultron-accent-rgb),0.55)] bg-[rgba(var(--ultron-accent-rgb),0.16)]"
                   />
                 )}
-                <span className="relative z-10">{m === 'humanoid' ? 'NEURAL MASK' : 'ARC ORB'}</span>
+                <span className="relative z-10">{m === 'humanoid' ? 'HUMANOID' : 'ARC ORB'}</span>
               </button>
             );
           })}
@@ -128,7 +139,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
         <motion.aside
           initial={{ opacity: 0, x: -14 }}
           animate={{ opacity: 1, x: 0 }}
-          className="glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[455px] overflow-hidden"
+          className="relative z-10 glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[455px] overflow-hidden"
         >
           <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-white/[0.06]">
             <span className="font-mono text-[10.5px] tracking-[0.16em] text-[#D7DFE8] uppercase">
@@ -214,51 +225,26 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           </div>
         </motion.aside>
 
-        {/* CENTER — CINEMATIC NEURAL MASK OR ARC ORB + REAL TELEMETRY */}
-        <div className="relative flex flex-col items-center justify-center min-h-[300px]">
-          <button
-            type="button"
-            onClick={() => {
-              sfx.tick();
-              onCycleState();
-            }}
-            title="Move mouse to tilt • Click to cycle visual state"
-            className="relative group cursor-pointer focus:outline-none"
-          >
-            <AnimatePresence mode="wait">
-              {avatarMode === 'humanoid' ? (
-                <motion.div
-                  key="humanoid"
-                  initial={{ opacity: 0, scale: 0.94 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.94 }}
-                  transition={{ duration: 0.25 }}
-                >
-                  <HumanoidCore
-                    state={coreState}
-                    theme={theme}
-                    size={330}
-                    audioLevel={audioLevel}
-                    speaking={speaking}
-                    interactive
-                  />
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="orb"
-                  initial={{ opacity: 0, scale: 0.94 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.94 }}
-                  transition={{ duration: 0.25 }}
-                >
-                  <ArcCore state={coreState} theme={theme} size={324} audioLevel={audioLevel} interactive />
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </button>
+        {/* CENTER — CINEMATIC FULL-STAGE HUMANOID OR ARC ORB + REAL TELEMETRY */}
+        <div className="relative z-10 flex flex-col items-center justify-end min-h-[300px] h-full pb-2">
+          {avatarMode === 'orb' && (
+            <div className="flex-1 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  sfx.tick();
+                  onCycleState();
+                }}
+                title="Click to cycle visual state"
+                className="relative group cursor-pointer focus:outline-none"
+              >
+                <ArcCore state={coreState} theme={theme} size={330} audioLevel={audioLevel} interactive />
+              </button>
+            </div>
+          )}
 
           {/* REAL Live Hardware Telemetry Strip */}
-          <div className="mt-1 flex items-center gap-3 font-mono text-[10px] text-[#8B97A5] flex-wrap justify-center">
+          <div className="glass-pill rounded-full px-3.5 py-1 flex items-center gap-3 font-mono text-[10px] text-[#CBD5E1] flex-wrap justify-center">
             {telemetry ? (
               <>
                 <span className="inline-flex items-center gap-1.5">
@@ -298,7 +284,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
         <motion.aside
           initial={{ opacity: 0, x: 14 }}
           animate={{ opacity: 1, x: 0 }}
-          className="glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[455px] overflow-hidden"
+          className="relative z-10 glass-panel rounded-2xl p-4 flex flex-col h-full max-h-[455px] overflow-hidden"
         >
           <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-white/[0.06]">
             <span className="font-mono text-[10.5px] tracking-[0.16em] text-[#D7DFE8] uppercase">

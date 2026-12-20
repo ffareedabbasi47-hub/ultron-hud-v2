@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "3.0.0",
-  "description": "ULTRON v3.0 — Real Windows Click-Through Skydive Overlay, Live Gemini Models & Audio, Full PC Pilot",
+  "version": "3.1.0",
+  "description": "ULTRON v3.1 — Real OpenUltron 90k-Particle 3D Humanoid, Click-Through Skydive Overlay & Live Gemini Models",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {
@@ -29,7 +29,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "ULTRON-${version}-Setup.exe"
@@ -49,7 +51,8 @@
     "framer-motion": "^12.23.24",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "three": "^0.170.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.11",

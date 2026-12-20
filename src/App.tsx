@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS: GeminiSettings = {
   handsFreeVoice: true,
   voiceReplyTts: true,
   soundEffects: true,
-  theme: 'stark',
+  theme: 'crimson',
   avatarMode: 'humanoid',
   alwaysOnTop: false,
 };
@@ -63,7 +63,7 @@ export default function App() {
 
   const [settings, setSettings] = useState<GeminiSettings>(() => {
     try {
-      const saved = window.localStorage.getItem('ultron.settings.v4');
+      const saved = window.localStorage.getItem('ultron.settings.v5');
       return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
@@ -134,7 +134,7 @@ export default function App() {
     setSfxEnabled(settings.soundEffects);
     window.ultronNative?.setAlwaysOnTop?.(settings.alwaysOnTop);
     try {
-      window.localStorage.setItem('ultron.settings.v4', JSON.stringify(settings));
+      window.localStorage.setItem('ultron.settings.v5', JSON.stringify(settings));
     } catch {
       // ignore storage quota errors
     }

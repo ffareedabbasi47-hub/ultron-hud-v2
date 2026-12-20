@@ -7,7 +7,9 @@ let mainWindow = null;
 let overlayWindow = null;
 let savedBounds = null;
 
-// Prevent silent Windows GPU/driver hangs so ULTRON always opens fast and reliably
+// Prevent silent Windows GPU/driver hangs while keeping WebGL (Three.js Sentinel 3D humanoid) working
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 app.disableHardwareAcceleration();
 
 function logLine(msg) {
