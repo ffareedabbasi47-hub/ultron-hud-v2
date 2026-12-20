@@ -565,7 +565,7 @@ export default function App() {
           screenDataUrl: freshFrame,
           shouldAbort: () => abortAgentRef.current,
           onToolStep: (step) => {
-            if (!step.result && ['open_app', 'focus_window', 'click_at', 'click_element', 'ui_elements', 'windows_setting', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'office_edit_word', 'office_edit_excel', 'office_edit_ppt', 'office_outlook', 'connector_exec', 'manage_file', 'run_command'].includes(step.tool)) {
+            if (!step.result && ['open_app', 'focus_window', 'play_video', 'whatsapp_action', 'email_assistant', 'daily_brief', 'click_at', 'click_element', 'ui_elements', 'windows_setting', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'office_edit_word', 'office_edit_excel', 'office_edit_ppt', 'office_outlook', 'connector_exec', 'manage_file', 'run_command'].includes(step.tool)) {
               triggerAutoSkydive(`ULTRON • ${step.tool.toUpperCase()}`);
             }
             const detail = Object.entries(step.args).map(([k, v]) => `${k}: ${String(v).slice(0, 28)}`).join(' • ') || 'Running';

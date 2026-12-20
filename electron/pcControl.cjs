@@ -2,6 +2,7 @@ const { execFile, exec, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const https = require('https');
 const { shell } = require('electron');
 const { officeWord, officeExcel, officePowerPoint } = require('./officeSkills.cjs');
 
@@ -640,8 +641,65 @@ function disposeWorker() {
   pending.clear();
 }
 
+function fetchYouTubeFirstVideoId(query) {
+  return new Promise((resolve) => {
+    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    const req = https.get(
+      url,
+      { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36', 'Accept-Language': 'en-IN,en;q=0.9' } },
+      (res) => {
+        let html = '';
+        res.on('data', (chunk) => {
+          html += chunk;
+          if (html.length > 650000) res.destroy();
+        });
+        res.on('close', () => {
+          const m = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
+          const titleM = html.match(/"title":\{"runs":\[\{"text":"([^"]{3,100})"\}\]/);
+          resolve(m ? { id: m[1], title: titleM ? titleM[1] : query } : null);
+        });
+      }
+    );
+    req.setTimeout(6000, () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+}
+
+async function playVideo({ query = '', platform = 'youtube' } = {}) {
+  const q = String(query || '').trim();
+  if (!q) return { ok: false, error: 'Video name or search query is required.' };
+
+  if (String(platform).toLowerCase() === 'local') {
+    const exts = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.wmv']);
+    const dirs = [path.join(os.homedir(), 'Videos'), path.join(os.homedir(), 'Downloads'), path.join(os.homedir(), 'Desktop')];
+    const needle = q.toLowerCase();
+    for (const d of dirs) {
+      try {
+        const match = fs.readdirSync(d).find((f) => exts.has(path.extname(f).toLowerCase()) && f.toLowerCase().includes(needle));
+        if (match) {
+          const full = path.join(d, match);
+          await shell.openPath(full);
+          return { ok: true, platform: 'local', path: full, title: match };
+        }
+      } catch {}
+    }
+  }
+
+  // Auto-resolve FIRST real YouTube videoId and launch direct autoplay URL!
+  const hit = await fetchYouTubeFirstVideoId(q);
+  if (hit?.id) {
+    const watchUrl = `https://www.youtube.com/watch?v=${hit.id}&autoplay=1`;
+    await shell.openExternal(watchUrl);
+    return { ok: true, platform: 'youtube', videoId: hit.id, title: hit.title, url: watchUrl, playing: true };
+  }
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+  await shell.openExternal(searchUrl);
+  return { ok: true, platform: 'youtube', url: searchUrl, fallbackSearch: true };
+}
+
 module.exports = {
   disposeWorker,
+  playVideo,
   moveMouse,
   clickAt,
   scrollWheel,

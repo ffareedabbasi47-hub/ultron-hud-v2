@@ -1013,6 +1013,174 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       sendPet({ mode: 'done', status: `Opened ${cid}` }, true);
       return { ok: true, connector: cid, mode: 'signed-in-browser', opened: navUrl || baseUrl };
     }
+    case 'play_video': {
+      sendPet({ mode: 'working', status: `Play: ${String(args.query || '').slice(0, 10)}` }, true);
+      yieldMainWindow();
+      const res = await pc.playVideo(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Playing video' : 'Play err' }, true);
+      return res;
+    }
+    case 'whatsapp_action': {
+      const act = String(args.action || 'read_chats').toLowerCase();
+      sendPet({ mode: 'working', status: act === 'send_message' ? `WA -> ${String(args.contact || args.phone || '').slice(0, 8)}` : 'Reading WA…' }, true);
+      const waitLoad = (win, extraMs = 1800, maxMs = 9000) => new Promise((resolve) => {
+        let done = false;
+        const fin = () => { if (!done) { done = true; resolve(); } };
+        if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(fin, extraMs));
+        else setTimeout(fin, Math.min(extraMs, 1200));
+        setTimeout(fin, maxMs);
+      });
+
+      if (act === 'send_message') {
+        const msg = String(args.message || '').trim();
+        const phone = String(args.phone || '').replace(/[^\d]/g, '');
+        const contact = String(args.contact || '').trim();
+        if (!msg) return { ok: false, error: 'message text required' };
+
+        const url = phone
+          ? `https://web.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(msg)}`
+          : 'https://web.whatsapp.com';
+        const win = getOrOpenConnectedWin('whatsapp', phone || !connectedWindows.has('whatsapp') ? url : '', 'WHATSAPP');
+        await waitLoad(win, phone ? 2800 : 2200, 11000);
+
+        if (!phone && contact) {
+          // Step 1: Search & open matching contact chat
+          const picked = await win.webContents.executeJavaScript(`(async () => {
+            const q = ${JSON.stringify(contact.toLowerCase())};
+            const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+            const searchBox = document.querySelector('div[contenteditable="true"][data-tab="3"], div[role="textbox"][aria-label*="Search" i], div[title*="Search" i]');
+            if (!searchBox) return { ok: false, error: 'WhatsApp Web search box not ready (please scan QR / wait for load).' };
+            searchBox.focus();
+            document.execCommand('selectAll', false, null);
+            document.execCommand('insertText', false, ${JSON.stringify(contact)});
+            await sleep(950);
+            const rows = Array.from(document.querySelectorAll('#pane-side [role="listitem"], #pane-side span[title]'));
+            let target = rows.find(el => ((el.getAttribute('title') || el.innerText || '').toLowerCase().includes(q)));
+            if (!target) return { ok: false, error: 'Contact not found: ' + ${JSON.stringify(contact)} };
+            const clickable = target.closest('[role="listitem"]') || target;
+            clickable.click();
+            await sleep(550);
+            return { ok: true, chat: target.getAttribute('title') || contact };
+          })()`);
+          if (!picked.ok) {
+            sendPet({ mode: 'error', status: 'WA err' }, true);
+            return picked;
+          }
+        }
+
+        // Step 2: Type & Send message inside compose box
+        const sent = await win.webContents.executeJavaScript(`(async () => {
+          const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+          await sleep(400);
+          const box = document.querySelector('footer div[contenteditable="true"], div[contenteditable="true"][data-tab="10"]');
+          if (!box) return { ok: false, error: 'WhatsApp message box not found (open a chat or finish QR login).' };
+          box.focus();
+          if (!box.innerText.trim()) {
+            document.execCommand('insertText', false, ${JSON.stringify(msg)});
+            await sleep(250);
+          }
+          const sendBtn = document.querySelector('button[aria-label="Send"], span[data-icon="send"]')?.closest('button') || document.querySelector('span[data-icon="send"]');
+          if (sendBtn) { sendBtn.click(); return { ok: true, sent: true, via: 'button' }; }
+          box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+          return { ok: true, sent: true, via: 'enter' };
+        })()`);
+        sendPet({ mode: sent.ok ? 'done' : 'error', status: sent.ok ? 'WA sent!' : 'WA err' }, true);
+        return { connector: 'whatsapp', contact: contact || phone, ...sent };
+      }
+
+      // read_chats / read_updates
+      const win = getOrOpenConnectedWin('whatsapp', !connectedWindows.has('whatsapp') ? 'https://web.whatsapp.com' : '', 'WHATSAPP');
+      await waitLoad(win, 2200, 10000);
+      const chats = await win.webContents.executeJavaScript(`(() => {
+        const items = Array.from(document.querySelectorAll('#pane-side [role="listitem"]')).slice(0, 12);
+        return items.map(el => {
+          const text = (el.innerText || '').replace(/\\n+/g, ' | ').trim();
+          const unreadEl = el.querySelector('[aria-label*="unread" i], span[data-testid="icon-unread-count"]');
+          return { preview: text.slice(0, 160), unread: Boolean(unreadEl) };
+        });
+      })()`);
+      sendPet({ mode: 'done', status: `WA: ${chats.length} chats` }, true);
+      return { ok: true, connector: 'whatsapp', count: chats.length, chats };
+    }
+    case 'email_assistant': {
+      const act = String(args.action || 'read_inbox').toLowerCase();
+      const provider = String(args.provider || 'gmail').toLowerCase();
+      const url = provider === 'outlook' ? 'https://outlook.live.com/mail/0/' : 'https://mail.google.com/mail/u/0/#inbox';
+      sendPet({ mode: 'working', status: act === 'mark_all_read' ? 'Marking read…' : `Reading ${provider}…` }, true);
+      const win = getOrOpenConnectedWin(provider, !connectedWindows.has(provider) || act === 'read_inbox' ? url : '', provider.toUpperCase());
+      await new Promise((resolve) => {
+        let done = false;
+        const fin = () => { if (!done) { done = true; resolve(); } };
+        win.webContents.once('did-finish-load', () => setTimeout(fin, 1800));
+        setTimeout(fin, 8000);
+      });
+
+      if (act === 'mark_all_read') {
+        const res = await win.webContents.executeJavaScript(`(async () => {
+          const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+          if (location.host.includes('mail.google.com')) {
+            const selAll = document.querySelector('div[aria-label="Select"] span[role="checkbox"], span[role="checkbox"][aria-label*="Select" i]');
+            if (selAll) { selAll.click(); await sleep(450); }
+            const markBtn = Array.from(document.querySelectorAll('div[role="button"], button')).find(b => /mark as read/i.test((b.getAttribute('aria-label') || b.innerText || '')));
+            if (markBtn) { markBtn.click(); return { ok: true, action: 'marked_visible_inbox_read', provider: 'gmail' }; }
+            return { ok: false, error: 'Mark as read button not found (make sure Gmail is signed in and has unread mails).' };
+          } else {
+            const markBtn = Array.from(document.querySelectorAll('button, [role="menuitem"]')).find(b => /mark all as read/i.test((b.getAttribute('aria-label') || b.innerText || '')));
+            if (markBtn) { markBtn.click(); return { ok: true, action: 'marked_all_read', provider: 'outlook' }; }
+            return { ok: false, error: 'Mark all as read button not found in Outlook Web.' };
+          }
+        })()`);
+        sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'All marked read' : 'Mail err' }, true);
+        return res;
+      }
+
+      const emails = await win.webContents.executeJavaScript(`(() => {
+        if (location.host.includes('mail.google.com')) {
+          return Array.from(document.querySelectorAll('tr.zA')).slice(0, ${Math.min(25, Number(args.limit) || 20)}).map(tr => ({
+            unread: tr.classList.contains('zE'),
+            sender: (tr.querySelector('.yW .zF, .yW .yP')?.innerText || '').trim(),
+            subject: (tr.querySelector('.bog')?.innerText || '').trim(),
+            snippet: (tr.querySelector('.y2')?.innerText || '').replace(/^\\s*-\\s*/, '').trim().slice(0, 120),
+            time: (tr.querySelector('.xW')?.innerText || '').trim(),
+          }));
+        }
+        return Array.from(document.querySelectorAll('[role="option"], [role="row"]')).slice(0, 18).map(r => ({
+          preview: (r.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 180),
+        })).filter(x => x.preview.length > 10);
+      })()`);
+      sendPet({ mode: 'done', status: `${emails.length} emails` }, true);
+      return { ok: true, provider, count: emails.length, emails };
+    }
+    case 'daily_brief': {
+      sendPet({ mode: 'working', status: 'Checking updates…' }, true);
+      const vault = readVault().connectors || {};
+      const report = { emails: [], whatsappUnread: [], calendarNote: '' };
+      const tasks = [];
+
+      if (vault.gmail?.signedIn || connectedWindows.has('gmail')) {
+        tasks.push((async () => {
+          try {
+            const w = getOrOpenConnectedWin('gmail', !connectedWindows.has('gmail') ? 'https://mail.google.com/mail/u/0/#inbox' : '', 'GMAIL');
+            await new Promise((r) => setTimeout(r, 1500));
+            const rows = await w.webContents.executeJavaScript(`Array.from(document.querySelectorAll('tr.zA')).slice(0, 12).map(tr => ({ unread: tr.classList.contains('zE'), sender: (tr.querySelector('.yW .zF, .yW .yP')?.innerText || '').trim(), subject: (tr.querySelector('.bog')?.innerText || '').trim() }))`);
+            report.emails = rows;
+          } catch {}
+        })());
+      }
+      if (vault.whatsapp?.signedIn || connectedWindows.has('whatsapp')) {
+        tasks.push((async () => {
+          try {
+            const w = getOrOpenConnectedWin('whatsapp', !connectedWindows.has('whatsapp') ? 'https://web.whatsapp.com' : '', 'WHATSAPP');
+            await new Promise((r) => setTimeout(r, 1500));
+            const chats = await w.webContents.executeJavaScript(`Array.from(document.querySelectorAll('#pane-side [role="listitem"]')).slice(0, 10).map(el => ({ preview: (el.innerText || '').replace(/\\n+/g, ' | ').trim().slice(0, 140), unread: Boolean(el.querySelector('[aria-label*="unread" i], span[data-testid="icon-unread-count"]')) }))`);
+            report.whatsappUnread = chats.filter((c) => c.unread);
+          } catch {}
+        })());
+      }
+      await Promise.all(tasks);
+      sendPet({ mode: 'done', status: 'Brief ready' }, true);
+      return { ok: true, checkedApps: Object.keys(vault).filter((k) => vault[k]?.signedIn), ...report };
+    }
     case 'focus_window': {
       sendPet({ mode: 'working', status: `Focus ${String(args.name || '').slice(0, 10)}` }, true);
       yieldMainWindow();

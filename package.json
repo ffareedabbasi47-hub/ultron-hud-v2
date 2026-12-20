@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.4.0",
-  "description": "ULTRON v6.4.0 — Close ULTRON Connected Windows, Outlook Web Fallback, Full React DOM Events & Skydive Think-See-Click-Verify",
+  "version": "6.5.0",
+  "description": "ULTRON v6.5.0 — Auto-Play Videos (YouTube/Local), WhatsApp Send & Read, Smart Email Inbox / Mark-All-Read & Daily Updates Brief",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

@@ -150,6 +150,50 @@ export const PC_TOOL_DECLARATIONS = [
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
+    name: 'play_video',
+    description: 'Automatically FIND and PLAY any video immediately on YouTube (autoplay first match, no manual click needed!) OR play a matching local video file from Videos/Downloads/Desktop.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: { type: 'STRING', description: 'Song/video title or search query to play' },
+        platform: { type: 'STRING', description: 'youtube (default) | local' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'whatsapp_action',
+    description: 'Control signed-in WhatsApp Web: send_message to ANY contact name OR phone number, or read_chats to list recent/unread messages and important updates.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'send_message | read_chats' },
+        contact: { type: 'STRING', description: 'Contact/group name (e.g. "Rahul", "Mummy")' },
+        phone: { type: 'STRING', description: 'Optional phone number with country code (e.g. "919876543210")' },
+        message: { type: 'STRING', description: 'Message text to send' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'email_assistant',
+    description: 'Smart Gmail / Outlook inbox assistant (works with 1-click signed-in session): read_inbox (returns structured sender/subject/snippet/unread list so you can highlight IMPORTANT emails!), or mark_all_read (marks visible inbox emails as read!).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'read_inbox | mark_all_read' },
+        provider: { type: 'STRING', description: 'gmail (default) | outlook' },
+        limit: { type: 'NUMBER', description: 'Max emails to read (default 20)' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'daily_brief',
+    description: 'Cross-app updates briefing ("mere liye koi update hai?"): checks connected Gmail inbox + WhatsApp unread chats together and returns important updates!',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
     name: 'focus_window',
     description: 'Bring an already-open Windows application window to the foreground (e.g. winword, excel, powerpnt, chrome, vscode).',
     parameters: {
@@ -568,6 +612,10 @@ Core Rules:
    - **Never blind-click!** Hamesha pehle **\`ui_elements(query)\`** (Windows apps) ya **\`connector_exec(list_elements / read_page)\`** (connected web apps) ya **\`capture_screen\`** bula kar exact button naam/position dekho!
    - **Reason first:** Sahi button/input soch kar choose karo, duplicate header items avoid karo, aur exact **\`click_element(name)\`** / **\`connector_exec(click)\`** se click karo.
    - **Verify:** Important click (Send, Save, Delete, Submit, Toggle) ke baad \`read_page\` / \`ui_elements\` se confirm karo ki kaam sach me ho gaya!
+   - **Videos:** Koi bhi video/song play bolne par seedha **\`play_video(query)\`** call kar (YouTube ka pehla real video auto-play hota hai!).
+   - **WhatsApp:** Message bhejna ya chats padhna -> **\`whatsapp_action(send_message / read_chats)\`**.
+   - **Emails:** Inbox read / important emails batana / mark all read -> **\`email_assistant(read_inbox / mark_all_read)\`**.
+   - **Daily Updates:** "Mere liye koi update hai?" -> **\`daily_brief()\`** call kar aur important emails + unread WhatsApp ek concise Hinglish summary me bata!
    - **Close windows:** "All windows close kar" -> \`windows_setting(action: "close_all_windows")\` (ye ULTRON ke khole hue connected windows + external apps dono close karta hai!). Naam lekar bole to \`windows_setting(action: "app_close", value: "<name>")\`.
    - **Windows Settings:** Direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, etc.)!
 6. **Speed:** Independent tools ek hi turn me parallel call kar!`;
