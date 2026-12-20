@@ -807,14 +807,14 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
     case 'connector_exec': {
       const cid = String(args.connector || '').toLowerCase();
       const act = String(args.action || 'open').toLowerCase();
-      const payloadArgs = args.payload && typeof args.payload === 'object' ? args.payload : args;
+      const payloadArgs = args.payload && typeof args.payload === 'object' ? { ...args, ...args.payload } : args;
       sendPet({ mode: 'working', status: `${cid}: ${act}` }, true);
       const creds = getConnectorCreds(cid);
       const hasApiCred = Boolean(creds.token || creds.apiKey || creds.webhookUrl);
       const vaultRec = readVault().connectors?.[cid];
 
       // 1) If user has a real API/OAuth token configured, try API first for headless speed!
-      if (hasApiCred) {
+      if (hasApiCred && !['click', 'type', 'scroll', 'read_page', 'navigate', 'go_back', 'reload'].includes(act)) {
         const res = await execConnector(cid, act, payloadArgs, creds);
         if (res.ok) {
           sendPet({ mode: 'done', status: `${cid} ok` }, true);
@@ -822,34 +822,141 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
         }
       }
 
-      // 2) Seamless 1-Click Sign-In Session fallback (Gmail, Calendar, Drive, GitHub, Notion, etc.!)
+      // 2) FULL LIVE CONTROL inside persistent signed-in Chromium window (`persist:ultron-apps`)!
       const baseUrl = vaultRec?.signInUrl || CONNECTED_APP_URLS[cid];
-      if (baseUrl && (vaultRec?.signedIn || act === 'open' || act === 'read_page' || act === 'compose_email' || act === 'send_email' || act === 'list_inbox')) {
-        let targetUrl = baseUrl;
-        if (cid === 'gmail' && (act === 'compose_email' || act === 'send_email')) {
-          const to = encodeURIComponent(String(payloadArgs.to || ''));
-          const su = encodeURIComponent(String(payloadArgs.subject || ''));
-          const body = encodeURIComponent(String(payloadArgs.body || ''));
-          targetUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${su}&body=${body}`;
-        }
-        const win = getOrOpenConnectedWin(cid, act === 'read_page' && connectedWindows.has(cid) ? '' : targetUrl, cid.toUpperCase());
-        if (act === 'read_page' || act === 'list_inbox' || act === 'list_events') {
-          await new Promise((r) => setTimeout(r, 1600));
-          try {
-            const page = await win.webContents.executeJavaScript(`({ title: document.title, url: location.href, text: (document.body.innerText || '').replace(/\\s+/g,' ').slice(0, 3500) })`);
-            sendPet({ mode: 'done', status: `Read ${cid}` }, true);
-            return { ok: true, connector: cid, mode: 'signed-in-browser', ...page };
-          } catch (err) {
-            sendPet({ mode: 'done', status: `Opened ${cid}` }, true);
-            return { ok: true, connector: cid, opened: targetUrl, note: err.message };
-          }
-        }
-        sendPet({ mode: 'done', status: `Opened ${cid}` }, true);
-        return { ok: true, connector: cid, mode: 'signed-in-browser', opened: targetUrl, note: cid === 'gmail' && (act === 'compose_email' || act === 'send_email') ? 'Pre-filled Gmail compose opened on top for instant Send!' : `Opened signed-in ${cid} on top!` };
+      if (!baseUrl) {
+        sendPet({ mode: 'error', status: `${cid} not set` }, true);
+        return { ok: false, error: `${cid} is not connected yet. Open Settings → Connectors and click Sign in.` };
       }
 
-      sendPet({ mode: 'error', status: `${cid} not set` }, true);
-      return { ok: false, error: `${cid} is not connected yet. Open Settings → Connectors and click Sign in.` };
+      let navUrl = '';
+      if (act === 'open' || (!connectedWindows.has(cid))) navUrl = baseUrl;
+      if (act === 'navigate' && payloadArgs.url) navUrl = String(payloadArgs.url);
+      if (cid === 'gmail' && (act === 'compose_email' || act === 'send_email')) {
+        const to = encodeURIComponent(String(payloadArgs.to || ''));
+        const su = encodeURIComponent(String(payloadArgs.subject || ''));
+        const body = encodeURIComponent(String(payloadArgs.body || ''));
+        navUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${su}&body=${body}`;
+      } else if (cid === 'gcalendar' && act === 'create_event') {
+        const text = encodeURIComponent(String(payloadArgs.title || payloadArgs.summary || 'ULTRON Event'));
+        const details = encodeURIComponent(String(payloadArgs.description || payloadArgs.body || ''));
+        const loc = encodeURIComponent(String(payloadArgs.location || ''));
+        navUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${text}&details=${details}&location=${loc}`;
+      } else if (act === 'search' && payloadArgs.query) {
+        const q = encodeURIComponent(String(payloadArgs.query));
+        if (cid === 'gmail') navUrl = `https://mail.google.com/mail/u/0/#search/${q}`;
+        else if (cid === 'gdrive') navUrl = `https://drive.google.com/drive/search?q=${q}`;
+        else if (cid === 'github') navUrl = `https://github.com/search?q=${q}`;
+        else if (cid === 'spotify') navUrl = `https://open.spotify.com/search/${q}`;
+      }
+
+      const win = getOrOpenConnectedWin(cid, navUrl, cid.toUpperCase());
+
+      // Wait cleanly for page load if we navigated
+      if (navUrl || win.webContents.isLoading()) {
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => { if (!done) { done = true; resolve(); } };
+          win.webContents.once('did-finish-load', () => setTimeout(finish, 900));
+          setTimeout(finish, 5500);
+        });
+      }
+
+      try {
+        if (act === 'go_back') {
+          if (win.webContents.canGoBack()) win.webContents.goBack();
+          sendPet({ mode: 'done', status: `${cid} back` }, true);
+          return { ok: true, connector: cid, action: 'go_back' };
+        }
+        if (act === 'reload') {
+          win.webContents.reload();
+          sendPet({ mode: 'done', status: `${cid} reload` }, true);
+          return { ok: true, connector: cid, action: 'reload' };
+        }
+        if (act === 'scroll') {
+          const dy = Number(payloadArgs.delta ?? payloadArgs.y ?? 500) || 500;
+          await win.webContents.executeJavaScript(`window.scrollBy({ top: ${dy}, behavior: 'smooth' })`);
+          sendPet({ mode: 'done', status: `Scrolled ${cid}` }, true);
+          return { ok: true, connector: cid, scrolled: dy };
+        }
+        if (act === 'click') {
+          const targetTxt = JSON.stringify(String(payloadArgs.target || payloadArgs.text || payloadArgs.name || '').toLowerCase());
+          const clicked = await win.webContents.executeJavaScript(`(() => {
+            const q = ${targetTxt};
+            if (!q) return { ok: false, error: 'target text required' };
+            const els = Array.from(document.querySelectorAll('button, a, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], tr, li, div[aria-label]'));
+            let best = null;
+            for (const el of els) {
+              const r = el.getBoundingClientRect();
+              if (r.width < 6 || r.height < 6) continue;
+              const txt = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).trim().toLowerCase();
+              if (!txt) continue;
+              if (txt === q) { best = el; break; }
+              if (!best && txt.includes(q)) best = el;
+            }
+            if (!best) return { ok: false, error: 'Element not found: ' + q };
+            best.scrollIntoView({ block: 'center' });
+            best.click();
+            return { ok: true, clicked: (best.innerText || best.getAttribute('aria-label') || '').trim().slice(0, 80) };
+          })()`);
+          sendPet({ mode: clicked.ok ? 'done' : 'error', status: clicked.ok ? `Clicked ${cid}` : 'Not found' }, true);
+          return { connector: cid, ...clicked };
+        }
+        if (act === 'type' || (act === 'send_message' && !hasApiCred)) {
+          const textVal = JSON.stringify(String(payloadArgs.text || payloadArgs.message || payloadArgs.query || ''));
+          const hint = JSON.stringify(String(payloadArgs.field || payloadArgs.placeholder || '').toLowerCase());
+          const pressEnter = payloadArgs.enter !== false && (act === 'send_message' || Boolean(payloadArgs.enter));
+          const typed = await win.webContents.executeJavaScript(`(() => {
+            const hint = ${hint};
+            const val = ${textVal};
+            const inputs = Array.from(document.querySelectorAll('textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"]'));
+            let el = inputs.find(x => hint && (((x.getAttribute('placeholder') || '') + ' ' + (x.getAttribute('aria-label') || '')).toLowerCase().includes(hint)));
+            if (!el && document.activeElement && inputs.includes(document.activeElement)) el = document.activeElement;
+            if (!el) el = inputs.find(x => { const r = x.getBoundingClientRect(); return r.width > 40 && r.height > 16; });
+            if (!el) return { ok: false, error: 'No visible text box found' };
+            el.focus();
+            if (el.isContentEditable) {
+              document.execCommand('insertText', false, val);
+            } else {
+              const setter = Object.getOwnPropertyDescriptor(el.__proto__, 'value')?.set || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set || Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+              if (setter) setter.call(el, val); else el.value = val;
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            if (${pressEnter}) {
+              el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+              el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+            }
+            return { ok: true, typed: val.slice(0, 60), enter: ${pressEnter} };
+          })()`);
+          sendPet({ mode: typed.ok ? 'done' : 'error', status: typed.ok ? `Typed in ${cid}` : 'Input err' }, true);
+          return { connector: cid, ...typed };
+        }
+        if (act === 'read_page' || act === 'list_inbox' || act === 'list_events' || act === 'search') {
+          const snap = await win.webContents.executeJavaScript(`(() => {
+            const buttons = Array.from(document.querySelectorAll('button, [role="button"], a[aria-label]')).map(el => (el.getAttribute('aria-label') || el.innerText || '').trim()).filter(t => t && t.length < 48).slice(0, 20);
+            return { title: document.title, url: location.href, buttons: [...new Set(buttons)], text: (document.body.innerText || '').replace(/\\s+/g,' ').slice(0, 3800) };
+          })()`);
+          sendPet({ mode: 'done', status: `Read ${cid}` }, true);
+          return { ok: true, connector: cid, mode: 'signed-in-browser', ...snap };
+        }
+        if (cid === 'gmail' && act === 'send_email' && payloadArgs.autoSend) {
+          await new Promise((r) => setTimeout(r, 900));
+          const sent = await win.webContents.executeJavaScript(`(() => {
+            const btn = Array.from(document.querySelectorAll('div[role="button"], button')).find(b => /^send\\b/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+            if (btn) { btn.click(); return true; }
+            return false;
+          })()`);
+          sendPet({ mode: 'done', status: sent ? 'Email sent!' : 'Draft ready' }, true);
+          return { ok: true, connector: 'gmail', sent, opened: navUrl };
+        }
+      } catch (err) {
+        sendPet({ mode: 'error', status: `${cid} err` }, true);
+        return { ok: false, connector: cid, error: err.message };
+      }
+
+      sendPet({ mode: 'done', status: `Opened ${cid}` }, true);
+      return { ok: true, connector: cid, mode: 'signed-in-browser', opened: navUrl || baseUrl };
     }
     case 'focus_window': {
       sendPet({ mode: 'working', status: `Focus ${String(args.name || '').slice(0, 10)}` }, true);

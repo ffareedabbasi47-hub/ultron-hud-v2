@@ -355,7 +355,7 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'connector_exec',
-    description: 'Execute an action on ANY connected app (works seamlessly with BOTH 1-click Sign-In browser sessions AND API tokens!): gmail, gcalendar, gdrive, github, notion, slack, discord, telegram, todoist, linear, whatsapp, spotify, chatgpt, weather, tavily, webhook. Actions: open, read_page (reads live signed-in inbox/page!), compose_email / send_email (for Gmail pre-filled compose or API send), list_inbox, list_events, create_event, create_issue, create_page, create_task, search, send_message.',
+    description: 'FULL LIVE CONTROL of ANY connected app (works inside 1-click signed-in browser sessions AND API tokens!): gmail, gcalendar, gdrive, github, notion, slack, discord, telegram, todoist, linear, whatsapp, spotify, chatgpt, weather, tavily, webhook. Actions: open, read_page (returns page text + buttons), click (target text/label), type (text + optional field + enter:true), search (query), scroll (delta), go_back, reload, navigate (url), compose_email / send_email (Gmail pre-filled compose; autoSend:true clicks Send!), send_message (types & sends in WhatsApp/Slack/Discord/Telegram!), create_event (Google Calendar template).',
     parameters: {
       type: 'OBJECT',
       properties: {

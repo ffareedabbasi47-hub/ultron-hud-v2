@@ -59,8 +59,10 @@ function downsampleToPcm16Base64(
       acc += input[j];
       count++;
     }
-    const sample = count > 0 ? acc / count : input[start] || 0;
-    const clamped = Math.max(-1, Math.min(1, sample));
+    const rawSample = count > 0 ? acc / count : input[start] || 0;
+    // Clean transparent 2.6x preamp boost + soft-limiter so normal quiet speech comes through loud & crisp (zero hard clipping!)
+    const boosted = rawSample * 2.6;
+    const clamped = Math.max(-1, Math.min(1, Math.tanh(boosted)));
     sumSq += clamped * clamped;
     view.setInt16(i * 2, sendSilence ? 0 : clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
   }
@@ -460,7 +462,7 @@ Rules:
       const level = aiActive ? 0 : Math.min(1, rms * 8.5);
       this.callbacks.onAudioLevel(level, 'mic');
 
-      if (!aiActive && rms > 0.015) {
+      if (!aiActive && rms > 0.006) {
         this.lastUserSpeechAt = performance.now();
         this.awaitingFirstAudio = true;
       }
@@ -589,8 +591,8 @@ Rules:
     src.start(startAt);
     this.nextPlayTime = startAt + audioBuf.duration;
 
-    // Tight 240ms speaker echo tail (native hardware echoCancellation handles speaker bleed!)
-    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 240;
+    // Tight 140ms speaker echo tail so normal voice starts immediately after ULTRON finishes!
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 140;
     this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, performance.now() + remainingMs);
 
     this.playSources.push(src);

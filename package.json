@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.3.0",
-  "description": "ULTRON v6.3.0 — Working 1-Click Connected Apps (read_page + Gmail compose), Smarter In-Place Office Edit, Pet Action Lock, On-Top Focus & Close All Windows",
+  "version": "6.3.1",
+  "description": "ULTRON v6.3.1 — Clean 2.6x Soft-Limited Mic Preamp Boost for Normal Quiet Speech, Working Connectors & On-Top Focus",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {
