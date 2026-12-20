@@ -37,7 +37,7 @@ function drawHexagon(ctx: CanvasRenderingContext2D, r: number, rotation = 0) {
 
 export const ArcCore: React.FC<ArcCoreProps> = ({
   state,
-  theme = 'stark',
+  theme = 'ultron',
   size = 340,
   audioLevel = 0,
   className = '',

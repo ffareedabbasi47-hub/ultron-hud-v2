@@ -1,8 +1,8 @@
 export type SpokenDecision = 'confirm' | 'cancel' | 'none';
 
 export type VoiceControlAction =
-  | { type: 'theme'; theme: 'stark' | 'crimson' | 'cobalt' | 'emerald' | 'violet' }
-  | { type: 'avatar'; avatar: 'orb' | 'humanoid' }
+  | { type: 'theme'; theme: 'ultron' | 'neon' | 'arc' | 'crimson' | 'gold' | 'emerald' | 'violet' }
+  | { type: 'avatar'; avatar: 'orb' | 'sphere' | 'humanoid' }
   | { type: 'view'; view: 'command' | 'settings' }
   | { type: 'overlay'; active: boolean }
   | { type: 'mini'; mini: boolean }
@@ -10,13 +10,16 @@ export type VoiceControlAction =
 
 export function parseVoiceControlAction(transcript: string): VoiceControlAction | null {
   const s = transcript.toLowerCase();
-  if (/\b(stark|gold|jarvis)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'stark' };
-  if (/\b(crimson|red)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'crimson' };
-  if (/\b(cobalt|blue|ice)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'cobalt' };
-  if (/\b(emerald|green|mint)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'emerald' };
-  if (/\b(violet|purple|nebula|pink)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'violet' };
+  if (/\b(ultron red|red theme)\b/.test(s)) return { type: 'theme', theme: 'ultron' };
+  if (/\b(neon|blue)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'neon' };
+  if (/\b(arc|cyan)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'arc' };
+  if (/\b(gold|stark|jarvis)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'gold' };
+  if (/\b(crimson)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'crimson' };
+  if (/\b(emerald|green)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'emerald' };
+  if (/\b(violet|purple)\b/.test(s) && /\b(theme|color|colour|mode|switch)\b/.test(s)) return { type: 'theme', theme: 'violet' };
   if (/\b(humanoid|face|sentinel)\b/.test(s) && /\b(mode|show|switch|open)\b/.test(s)) return { type: 'avatar', avatar: 'humanoid' };
-  if (/\b(orb|sphere|core)\b/.test(s) && /\b(mode|show|switch|open)\b/.test(s)) return { type: 'avatar', avatar: 'orb' };
+  if (/\b(sphere|classic)\b/.test(s) && /\b(mode|show|switch|open)\b/.test(s)) return { type: 'avatar', avatar: 'sphere' };
+  if (/\b(orb|core)\b/.test(s) && /\b(mode|show|switch|open)\b/.test(s)) return { type: 'avatar', avatar: 'orb' };
   if (/\b(overlay off|hide overlay|close overlay)\b/.test(s)) return { type: 'overlay', active: false };
   if (/\b(overlay on|show overlay|start overlay)\b/.test(s)) return { type: 'overlay', active: true };
   if (/\b(settings|api key)\b/.test(s)) return { type: 'view', view: 'settings' };

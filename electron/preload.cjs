@@ -6,6 +6,12 @@ contextBridge.exposeInMainWorld('ultronNative', {
   setMiniMode: (mini) => ipcRenderer.invoke('ultron:set-mini-mode', mini),
   setAlwaysOnTop: (onTop) => ipcRenderer.invoke('ultron:set-always-on-top', onTop),
   updateOverlay: (payload) => ipcRenderer.invoke('ultron:overlay-update', payload),
+  updateTopBar: (payload) => ipcRenderer.invoke('ultron:topbar-update', payload),
+  onTopBarAction: (callback) => {
+    const handler = (_event, action) => callback(action);
+    ipcRenderer.on('ultron:topbar-action', handler);
+    return () => ipcRenderer.removeListener('ultron:topbar-action', handler);
+  },
   saveApiKey: (key) => ipcRenderer.invoke('ultron:vault-save-key', key),
   loadApiKey: () => ipcRenderer.invoke('ultron:vault-load-key'),
   captureScreen: (opts) => ipcRenderer.invoke('ultron:capture-screen', opts),

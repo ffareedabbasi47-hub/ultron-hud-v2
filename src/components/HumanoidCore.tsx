@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { CoreState, ThemePreset } from '../types/ultron';
+import { getThemePalette } from '../lib/themes';
 
 interface HumanoidCoreProps {
   state: CoreState;
@@ -17,14 +18,6 @@ interface HumanoidCoreProps {
  * (Apache 2.0, codeWithNitish01/OpenUltron • Lee Perry-Smith head scan CC-BY-3.0).
  * Runs 100% OFFLINE via bundled Three.js r170 + local ./sentinel/LeePerrySmith.glb.
  */
-const THEME_FILTER: Record<ThemePreset, string> = {
-  crimson: 'none', // Native OpenUltron crimson + gold
-  stark: 'hue-rotate(38deg) saturate(0.95) brightness(1.06)', // Warm Stark tungsten gold + amber
-  cobalt: 'hue-rotate(205deg) saturate(1.12) brightness(1.04)', // Arc Reactor cobalt blue
-  emerald: 'hue-rotate(142deg) saturate(1.02) brightness(1.02)', // Quantum emerald
-  violet: 'hue-rotate(278deg) saturate(1.08) brightness(1.05)', // Nebula violet
-};
-
 function mapToSentinelState(state: CoreState, speaking: boolean): 'idle' | 'listening' | 'thinking' | 'speaking' {
   if (speaking) return 'speaking';
   if (state === 'listening') return 'listening';
@@ -34,7 +27,7 @@ function mapToSentinelState(state: CoreState, speaking: boolean): 'idle' | 'list
 
 export const HumanoidCore: React.FC<HumanoidCoreProps> = ({
   state,
-  theme = 'crimson',
+  theme = 'ultron',
   size = 360,
   speaking = false,
   className = '',
@@ -42,6 +35,7 @@ export const HumanoidCore: React.FC<HumanoidCoreProps> = ({
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sentinelState = mapToSentinelState(state, speaking);
+  const sentinelFilter = getThemePalette(theme).sentinelFilter;
 
   useEffect(() => {
     const win = iframeRef.current?.contentWindow;
@@ -68,14 +62,14 @@ export const HumanoidCore: React.FC<HumanoidCoreProps> = ({
       style={
         fullBleed
           ? {
-              filter: THEME_FILTER[theme],
+              filter: sentinelFilter,
               transition: 'filter 420ms ease',
             }
           : {
               width: size,
               height: size,
               borderRadius: size < 100 ? '9999px' : '24px',
-              filter: THEME_FILTER[theme],
+              filter: sentinelFilter,
               transition: 'filter 420ms ease',
             }
       }

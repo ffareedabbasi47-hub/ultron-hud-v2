@@ -22,6 +22,7 @@ import type {
 } from '../types/ultron';
 import { HumanoidCore } from './HumanoidCore';
 import { OpenUltronOrb } from './OpenUltronOrb';
+import { OpenUltronSphere } from './OpenUltronSphere';
 import { Waveform } from './Waveform';
 import { MagneticButton } from './MagneticButton';
 import { sfx } from '../lib/sfx';
@@ -36,6 +37,7 @@ interface CommandCenterProps {
   micTxKbps: number;
   speaking: boolean;
   liveActive: boolean;
+  livePaused: boolean;
   liveDetail: string;
   overlayActive: boolean;
   mode: ControlMode;
@@ -47,6 +49,7 @@ interface CommandCenterProps {
   activeModel: string;
   onQuickPrompt: (prompt: string) => void;
   onToggleLive: () => void;
+  onTogglePause: () => void;
   onToggleOverlay: () => void;
   onCaptureFrame: () => void;
   onOpenSettings: () => void;
@@ -62,6 +65,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
   micTxKbps,
   speaking,
   liveActive,
+  livePaused,
   liveDetail,
   overlayActive,
   mode,
@@ -73,6 +77,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
   activeModel,
   onQuickPrompt,
   onToggleLive,
+  onTogglePause,
   onToggleOverlay,
   onCaptureFrame,
   onOpenSettings,
@@ -81,7 +86,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-4 pt-3 pb-1">
-      {/* FULL-BLEED AUTHENTIC OPENULTRON 3D HUMANOID OR 100K-GRAIN WEBGL2 NEURAL ORB */}
+      {/* FULL-BLEED AUTHENTIC OPENULTRON: 3D HUMANOID, WEBGL2 NEURAL ORB, OR CLASSIC SPHERE */}
       {avatarMode === 'humanoid' ? (
         <HumanoidCore
           state={coreState}
@@ -90,6 +95,15 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
           speaking={speaking}
           fullBleed
         />
+      ) : avatarMode === 'sphere' ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden bg-[#040305]">
+          <OpenUltronSphere
+            state={coreState}
+            theme={theme}
+            size={560}
+            level={Math.max(micLevel, aiLevel)}
+          />
+        </div>
       ) : (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden bg-[#04060A]">
           <OpenUltronOrb
@@ -107,7 +121,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
       {/* Top Floating Switcher Pill: ORB | HUMANOID + REAL Mic TX Proof */}
       <div className="relative z-10 flex items-center justify-center gap-2.5 flex-wrap">
         <div className="glass-pill inline-flex items-center p-0.5 rounded-full">
-          {(['orb', 'humanoid'] as AvatarMode[]).map((m) => {
+          {(['orb', 'sphere', 'humanoid'] as AvatarMode[]).map((m) => {
             const active = avatarMode === m;
             return (
               <button
@@ -116,7 +130,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                   sfx.tick();
                   onAvatarModeChange(m);
                 }}
-                className={`relative px-3.5 py-1 rounded-full font-mono text-[10px] tracking-[0.14em] uppercase cursor-pointer transition-colors ${
+                className={`relative px-3 py-1 rounded-full font-mono text-[10px] tracking-[0.12em] uppercase cursor-pointer transition-colors ${
                   active ? 'text-[#F4F6F9] font-semibold' : 'text-[#7F8B99] hover:text-[#CBD5E1]'
                 }`}
               >
@@ -127,7 +141,9 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                     className="absolute inset-0 rounded-full border border-[rgba(var(--ultron-accent-rgb),0.55)] bg-[rgba(var(--ultron-accent-rgb),0.18)]"
                   />
                 )}
-                <span className="relative z-10">{m === 'humanoid' ? 'HUMANOID' : 'NEURAL ORB'}</span>
+                <span className="relative z-10">
+                  {m === 'humanoid' ? 'HUMANOID' : m === 'sphere' ? 'SPHERE' : 'NEURAL ORB'}
+                </span>
               </button>
             );
           })}
@@ -245,6 +261,12 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
               <span className={`w-2 h-2 rounded-full ${liveActive ? 'bg-white animate-pulse' : 'bg-[#090B0E]'}`} />
               {liveActive ? `STOP LIVE • ${liveDetail || 'ON'}` : 'GO LIVE VOICE'}
             </MagneticButton>
+
+            {liveActive && (
+              <MagneticButton variant={livePaused ? 'primary' : 'glass'} size="md" onClick={onTogglePause}>
+                {livePaused ? 'RESUME MIC' : 'PAUSE MIC'}
+              </MagneticButton>
+            )}
 
             {window.ultronNative?.isDesktop && (
               <MagneticButton

@@ -4,9 +4,9 @@ export type AppView = 'command' | 'settings';
 
 export type ControlMode = 'guide' | 'act';
 
-export type ThemePreset = 'stark' | 'crimson' | 'cobalt' | 'emerald' | 'violet';
+export type ThemePreset = 'ultron' | 'neon' | 'arc' | 'crimson' | 'gold' | 'emerald' | 'violet';
 
-export type AvatarMode = 'orb' | 'humanoid';
+export type AvatarMode = 'orb' | 'sphere' | 'humanoid';
 
 export interface ActionStep {
   id: string;
@@ -62,10 +62,22 @@ export interface OverlayPayload {
   cursor?: { x: number; y: number } | null;
 }
 
+export interface TopBarPayload {
+  visible: boolean;
+  accent?: string;
+  status?: string;
+  paused?: boolean;
+  level?: number;
+  speaking?: boolean;
+}
+
 export interface GeminiSettings {
   model: string;
   liveModel: string;
   micDeviceId: string;
+  voiceFilter: boolean;
+  echoGuard: boolean;
+  noiseGate: number; // 0..0.08
   liveScreenVision: boolean;
   cursorControl: boolean;
   voiceInterrupt: boolean;
@@ -84,6 +96,8 @@ export interface NativeBridge {
   setMiniMode: (mini: boolean) => Promise<boolean>;
   setAlwaysOnTop: (onTop: boolean) => Promise<boolean>;
   updateOverlay: (payload: OverlayPayload) => Promise<boolean>;
+  updateTopBar?: (payload: TopBarPayload) => Promise<boolean>;
+  onTopBarAction?: (cb: (action: 'toggle-pause' | 'stop' | 'show-hud') => void) => () => void;
   saveApiKey: (key: string) => Promise<boolean>;
   loadApiKey: () => Promise<{ key: string; encrypted: boolean }>;
   captureScreen: (opts?: { hideSelf?: boolean }) => Promise<string | null>;

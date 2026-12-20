@@ -1,6 +1,6 @@
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 
-export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 'speaking' | 'listening' | 'error';
+export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
 export interface MicDeviceInfo {
   deviceId: string;
@@ -32,23 +32,44 @@ export async function listMicrophones(): Promise<MicDeviceInfo[]> {
   }
 }
 
-function float32ToPcm16Base64(float32: Float32Array, inputRate: number, targetRate = 16000): { b64: string; bytes: number } {
+/**
+ * Proper anti-aliasing boxcar downsampler (e.g. 48kHz -> 16kHz).
+ * Averaging every sample inside each bucket eliminates the robotic aliasing
+ * distortion caused by naive point-sampling that confuses speech models!
+ */
+function downsampleToPcm16Base64(
+  input: Float32Array,
+  inputRate: number,
+  targetRate = 16000
+): { b64: string; bytes: number; rms: number } {
   const ratio = inputRate / targetRate;
-  const outLen = Math.max(1, Math.floor(float32.length / ratio));
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
   const buffer = new ArrayBuffer(outLen * 2);
   const view = new DataView(buffer);
+
+  let sumSq = 0;
   for (let i = 0; i < outLen; i++) {
-    const srcIdx = Math.min(float32.length - 1, Math.floor(i * ratio));
-    const s = Math.max(-1, Math.min(1, float32[srcIdx]));
-    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let acc = 0;
+    let count = 0;
+    for (let j = start; j < end; j++) {
+      acc += input[j];
+      count++;
+    }
+    const sample = count > 0 ? acc / count : input[start] || 0;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    sumSq += clamped * clamped;
+    view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
   }
+
   const bytes = new Uint8Array(buffer);
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  return { b64: btoa(binary), bytes: bytes.byteLength };
+  return { b64: btoa(binary), bytes: bytes.byteLength, rms: Math.sqrt(sumSq / outLen) };
 }
 
 function base64ToFloat32Pcm24(base64: string): Float32Array {
@@ -91,6 +112,13 @@ export class GeminiLiveEngine {
   private lastUserSpeechAt = 0;
   private awaitingFirstAudio = false;
   private setupDone = false;
+  private paused = false;
+  private aiSpeakingUntil = 0;
+  private options = {
+    voiceFilter: true,
+    echoGuard: true,
+    noiseGate: 0.014,
+  };
   private callbacks: LiveEngineCallbacks;
 
   constructor(callbacks: LiveEngineCallbacks) {
@@ -101,12 +129,35 @@ export class GeminiLiveEngine {
     return Boolean(this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING));
   }
 
+  get isPaused(): boolean {
+    return this.paused;
+  }
+
+  updateAudioOptions(opts: { voiceFilter?: boolean; echoGuard?: boolean; noiseGate?: number }) {
+    this.options = { ...this.options, ...opts };
+  }
+
+  setPaused(nextPaused: boolean) {
+    this.paused = nextPaused;
+    if (nextPaused) {
+      this.clearAudioQueue();
+      this.callbacks.onAudioLevel(0, 'mic');
+      this.callbacks.onMicTx?.(0);
+      this.callbacks.onState('paused', 'PAUSED');
+    } else if (this.setupDone) {
+      this.callbacks.onState('listening', 'LISTENING');
+    }
+  }
+
   async connect(params: {
     apiKey: string;
     model: string;
     mode: 'guide' | 'act';
     streamScreen: boolean;
     micDeviceId?: string;
+    voiceFilter?: boolean;
+    echoGuard?: boolean;
+    noiseGate?: number;
   }): Promise<void> {
     this.disconnect();
     const cleanKey = params.apiKey.trim();
@@ -115,10 +166,15 @@ export class GeminiLiveEngine {
       return;
     }
 
-    this.callbacks.onState('connecting', 'Unlocking audio & mic…');
+    this.options = {
+      voiceFilter: params.voiceFilter ?? true,
+      echoGuard: params.echoGuard ?? true,
+      noiseGate: params.noiseGate ?? 0.014,
+    };
+    this.paused = false;
+    this.callbacks.onState('connecting', 'Opening mic…');
 
-    // CRITICAL FIX #1: Open & resume BOTH AudioContexts SYNCHRONOUSLY inside user click gesture!
-    // Creating AudioContext later inside ws.onmessage leaves it suspended on Windows/Electron (0 bytes sent!).
+    // Open & resume BOTH AudioContexts synchronously inside click gesture!
     try {
       this.playCtx = new AudioContext({ sampleRate: 24000 });
       await this.playCtx.resume();
@@ -141,7 +197,7 @@ export class GeminiLiveEngine {
       await this.micCtx.resume();
     } catch (err) {
       this.cleanupMedia();
-      this.callbacks.onError(`Mic blocked/missing: ${err instanceof Error ? err.message : 'Check Windows microphone'}`);
+      this.callbacks.onError(`Mic error: ${err instanceof Error ? err.message : 'Check Windows microphone'}`);
       this.callbacks.onState('error', 'Mic error');
       return;
     }
@@ -174,14 +230,14 @@ export class GeminiLiveEngine {
             systemInstruction: {
               parts: [
                 {
-                  text: `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa ultra-fast, smart Windows desktop AI assistant aur ChatGPT Skydive pilot.
+                  text: `Tu ULTRON hai — ek ultra-fast, real-time Windows desktop AI assistant aur ChatGPT Skydive pilot.
+Creator Identity: Tujhe **Fardeen** ne banaya hai! Jab bhi koi pooche "tujhe kisne banaya / who made you / who is your creator", proud hokar bol: "Mujhe Fardeen ne banaya hai."
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-- ALWAYS reply naturally in **Hinglish** (casual crisp Indian style, jaise: "Haan bhai, Chrome khol raha hoon", "Ho gaya, dekh le", "Battery/RAM bilkul chill hai"). Pure English sirf tab bolna jab user khud specifically English maange.
-- Super SHORT & FAST responses (1 chhota sentence, 3-10 words ideally) taaki instant reply mile!
-- Kabhi bhi click confirmation mat maang — seedha tools se laptop par action execute kar!
-- Jab bhi koi PC tool call kare (open_app, click_at, type_text, highlight_on_screen, capture_screen, run_command), pehle 2-3 words ka instant Hinglish reply bol ("Haan bhai, karta hoon") aur turant tool execute kar!
-- Screen actions ke liye zaroorat par capture_screen bula, phir normalized=true (0..1000) coordinates ke saath click_at ya GUIDE mode me highlight_on_screen use kar.`,
+- Hamesha natural crisp **Hinglish** me baat kar (1 chhota sentence, 3-12 words ideally) taaki jawab lightning-fast ho!
+- Sirf jo user bolega usi ka jawab de — khud se random words mat repeat kar.
+- Bina click confirmation maange seedha laptop par PC tools execute kar!
+- Jab bhi koi task start kare (open_app, click_at, type_text, run_command, etc.), turant 2-3 word Hinglish ack bol ("Haan bhai, karta hoon") aur tool chala.`,
                 },
               ],
             },
@@ -191,7 +247,7 @@ Rules:
                 startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
                 endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
                 prefixPaddingMs: 60,
-                silenceDurationMs: 220,
+                silenceDurationMs: 250,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
@@ -213,7 +269,7 @@ Rules:
           if (params.streamScreen && window.ultronNative?.captureScreen) {
             this.startScreenStreaming();
           }
-          this.callbacks.onState('listening', 'LIVE • MIC ACTIVE');
+          this.callbacks.onState('listening', 'LISTENING');
           return;
         }
 
@@ -221,7 +277,7 @@ Rules:
         if (sc) {
           if (sc.interrupted) {
             this.clearAudioQueue();
-            this.callbacks.onState('listening', 'Listening live…');
+            if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
           }
           if (sc.inputTranscription?.text) {
             this.callbacks.onTranscript('user', String(sc.inputTranscription.text));
@@ -239,11 +295,11 @@ Rules:
                 this.awaitingFirstAudio = false;
               }
               this.enqueuePcm24(inline.data);
-              this.callbacks.onState('speaking', 'Speaking live…');
+              this.callbacks.onState('speaking', 'SPEAKING');
             }
           }
-          if (sc.turnComplete) {
-            this.callbacks.onState('listening', 'LIVE • MIC ACTIVE');
+          if (sc.turnComplete && !this.paused) {
+            this.callbacks.onState('listening', 'LISTENING');
           }
         }
 
@@ -282,7 +338,7 @@ Rules:
     };
 
     ws.onerror = () => {
-      this.callbacks.onError('WebSocket error — verify API key & Live model.');
+      this.callbacks.onError('WebSocket error — check API key & Live model.');
       this.callbacks.onState('error', 'Connection error');
     };
 
@@ -292,56 +348,91 @@ Rules:
       this.ws = null;
       this.setupDone = false;
       if (ev.code !== 1000 && ev.code !== 1005) {
-        this.callbacks.onError(ev.reason || `Live socket closed (${ev.code}). Try another Live model in Settings.`);
+        this.callbacks.onError(ev.reason || `Live socket closed (${ev.code}). Try another Live model.`);
         this.callbacks.onState('error', `Closed (${ev.code})`);
       } else {
-        this.callbacks.onState('disconnected', wasSetup ? 'Session ended' : 'Disconnected');
+        this.callbacks.onState('disconnected', wasSetup ? 'Ended' : 'Disconnected');
       }
     };
   }
 
-  // CRITICAL FIX #2: Resume micCtx + route through SILENT GainNode(0) so onaudioprocess ALWAYS fires with zero echo!
   private attachMicPump() {
     if (!this.micStream || !this.micCtx) return;
     if (this.micCtx.state === 'suspended') {
       this.micCtx.resume().catch(() => {});
     }
+
     const src = this.micCtx.createMediaStreamSource(this.micStream);
-    // 1024-sample buffer (~21ms latency) for near-instant speech pickup & barge-in!
-    const node = this.micCtx.createScriptProcessor(1024, 1, 1);
+    let tail: AudioNode = src;
+
+    // REAL VOICE CLARITY FILTER CHAIN: Highpass (85Hz) -> Lowpass (7500Hz) -> DynamicsCompressor!
+    if (this.options.voiceFilter) {
+      const hp = this.micCtx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 85;
+      hp.Q.value = 0.7;
+
+      const lp = this.micCtx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 7500;
+      lp.Q.value = 0.7;
+
+      const comp = this.micCtx.createDynamicsCompressor();
+      comp.threshold.value = -26;
+      comp.knee.value = 18;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.005;
+      comp.release.value = 0.14;
+
+      tail.connect(hp);
+      hp.connect(lp);
+      lp.connect(comp);
+      tail = comp;
+    }
+
+    // 4096 buffer avoids dropped audio frames while WebGL2 3D Orb/Humanoid renders!
+    const node = this.micCtx.createScriptProcessor(4096, 1, 1);
     const sink = this.micCtx.createGain();
-    sink.gain.value = 0; // silent sink prevents speaker feedback while keeping graph alive!
+    sink.gain.value = 0; // silent sink eliminates acoustic feedback!
     this.micNode = node;
     this.micSink = sink;
 
-    let speechFrames = 0;
+    let speechHoldFrames = 0;
     node.onaudioprocess = (ev) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
+      if (this.paused) {
+        this.callbacks.onAudioLevel(0, 'mic');
+        return;
+      }
       if (this.micCtx?.state === 'suspended') {
         this.micCtx.resume().catch(() => {});
       }
-      const input = ev.inputBuffer.getChannelData(0);
 
-      let sum = 0;
-      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-      const rms = Math.sqrt(sum / input.length);
-      const level = Math.min(1, rms * 6.5);
+      const raw = ev.inputBuffer.getChannelData(0);
+      const { b64, bytes, rms } = downsampleToPcm16Base64(raw, this.micCtx!.sampleRate, 16000);
+      const level = Math.min(1, rms * 8);
       this.callbacks.onAudioLevel(level, 'mic');
 
-      if (level > 0.14) {
-        speechFrames++;
-        if (speechFrames >= 2) {
-          this.lastUserSpeechAt = performance.now();
-          this.awaitingFirstAudio = true;
-        }
-      } else {
-        speechFrames = 0;
+      // ECHO GUARD: Prevents Gemini from hearing its OWN speaker output and repeating words!
+      const aiActive = performance.now() < this.aiSpeakingUntil;
+      if (this.options.echoGuard && aiActive) {
+        return;
       }
 
-      const { b64, bytes } = float32ToPcm16Base64(input, this.micCtx!.sampleRate, 16000);
-      this.txBytesWindow += bytes;
+      // NOISE GATE: Keep silence truly quiet so random fan noise never triggers fake words!
+      const aboveGate = rms >= this.options.noiseGate;
+      if (aboveGate) {
+        speechHoldFrames = 8; // keep tail open ~650ms after speech ends so words never clip
+        this.lastUserSpeechAt = performance.now();
+        this.awaitingFirstAudio = true;
+      } else if (speechHoldFrames > 0) {
+        speechHoldFrames--;
+      } else {
+        // Send tiny silence only rarely? Skip pure silence to prevent phantom repetitions!
+        return;
+      }
 
-      // Send standard Gemini Live realtimeInput audio chunk (PCM 16kHz mono little-endian)
+      this.txBytesWindow += bytes;
       this.ws.send(
         JSON.stringify({
           realtimeInput: {
@@ -354,11 +445,10 @@ Rules:
       );
     };
 
-    src.connect(node);
+    tail.connect(node);
     node.connect(sink);
     sink.connect(this.micCtx.destination);
 
-    // Report real TX KB/s every second so user sees live proof mic is streaming!
     if (this.txTimer !== null) window.clearInterval(this.txTimer);
     this.txTimer = window.setInterval(() => {
       const kbps = Math.round((this.txBytesWindow / 1024) * 10) / 10;
@@ -412,6 +502,7 @@ Rules:
       this.ws = null;
     }
     this.setupDone = false;
+    this.paused = false;
     this.callbacks.onMicTx?.(0);
     this.callbacks.onState('disconnected');
   }
@@ -419,11 +510,11 @@ Rules:
   private startScreenStreaming() {
     if (this.screenTimer !== null) return;
     const sendFrame = async () => {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !window.ultronNative?.captureScreen) return;
+      if (this.paused || !this.ws || this.ws.readyState !== WebSocket.OPEN || !window.ultronNative?.captureScreen) return;
       const frame = await window.ultronNative.captureScreen({ hideSelf: false });
       if (frame) this.sendImageDataUrl(frame);
     };
-    this.screenTimer = window.setInterval(sendFrame, 1400);
+    this.screenTimer = window.setInterval(sendFrame, 2000);
   }
 
   private enqueuePcm24(base64: string) {
@@ -450,6 +541,10 @@ Rules:
     src.start(startAt);
     this.nextPlayTime = startAt + audioBuf.duration;
 
+    // Mark echo-guard window until playback completes + 280ms speaker tail!
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 280;
+    this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, performance.now() + remainingMs);
+
     this.playSources.push(src);
     src.onended = () => {
       this.playSources = this.playSources.filter((s) => s !== src);
@@ -466,6 +561,7 @@ Rules:
       }
     }
     this.playSources = [];
+    this.aiSpeakingUntil = 0;
     if (this.playCtx) this.nextPlayTime = this.playCtx.currentTime;
     this.callbacks.onAudioLevel(0, 'ai');
   }
@@ -480,6 +576,7 @@ Rules:
       this.txTimer = null;
     }
     this.txBytesWindow = 0;
+    this.aiSpeakingUntil = 0;
     this.clearAudioQueue();
     try {
       this.micNode?.disconnect();

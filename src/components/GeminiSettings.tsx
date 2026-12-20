@@ -270,12 +270,45 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
           </div>
         </div>
 
-        {/* 5 Multi-Color Themes */}
+        {/* 3 OpenUltron Models Selector */}
         <div className="glass-panel rounded-2xl p-4">
           <p className="font-mono text-[10px] tracking-[0.16em] text-[#8E9BA8] uppercase mb-2.5">
-            Themes (Applies live to OpenUltron Orb &amp; 3D Humanoid)
+            OpenUltron Core Model (All 3 Included Offline)
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {[
+              { id: 'orb' as const, name: 'Neural Orb (v3 WebGL2)', desc: '100k-grain dust cloud + 230 firing neurons + tool rings' },
+              { id: 'sphere' as const, name: 'Classic Sphere', desc: 'Lightweight glowing neural filaments + sparks' },
+              { id: 'humanoid' as const, name: '3D Humanoid (Sentinel)', desc: '90k-particle holographic bust + bloom + lightning' },
+            ].map((m) => {
+              const active = settings.avatarMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  onClick={() => {
+                    sfx.tick();
+                    onUpdateSettings({ avatarMode: m.id });
+                  }}
+                  className={`rounded-xl p-3 border text-left cursor-pointer transition-all ${
+                    active
+                      ? 'bg-[rgba(var(--ultron-accent-rgb),0.14)] border-[rgba(var(--ultron-accent-rgb),0.6)]'
+                      : 'bg-white/[0.025] border-white/[0.08] hover:border-white/20'
+                  }`}
+                >
+                  <p className="text-[12.5px] font-semibold text-[#F4F6F9]">{m.name}</p>
+                  <p className="text-[10px] text-[#8B97A5] mt-1 leading-snug">{m.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 7 Official OpenUltron Themes */}
+        <div className="glass-panel rounded-2xl p-4">
+          <p className="font-mono text-[10px] tracking-[0.16em] text-[#8E9BA8] uppercase mb-2.5">
+            OpenUltron Themes (All 7 Live Accents)
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
             {THEME_LIST.map((t) => {
               const active = settings.theme === t.id;
               return (
@@ -303,6 +336,52 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* Voice Filter & Noise Gate Controls */}
+        <div className="glass-panel rounded-2xl p-4 space-y-3">
+          <p className="font-mono text-[10px] tracking-[0.16em] text-[#8E9BA8] uppercase">
+            Voice Clarity Filter &amp; Echo Guard
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="glass-card-subtle rounded-xl p-3 flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[12px] font-medium text-[#F4F6F9]">Voice Filter (85Hz–7.5kHz)</p>
+                <p className="text-[9.5px] text-[#7F8B99]">Cuts fan/hum + compressor for clear words</p>
+              </div>
+              <ToggleSwitch
+                checked={settings.voiceFilter}
+                onChange={(v) => onUpdateSettings({ voiceFilter: v })}
+                label="Voice Filter"
+              />
+            </div>
+            <div className="glass-card-subtle rounded-xl p-3 flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[12px] font-medium text-[#F4F6F9]">Echo Guard (Anti-Repeat)</p>
+                <p className="text-[9.5px] text-[#7F8B99]">Prevents ULTRON from hearing itself</p>
+              </div>
+              <ToggleSwitch
+                checked={settings.echoGuard}
+                onChange={(v) => onUpdateSettings({ echoGuard: v })}
+                label="Echo Guard"
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-3 pt-1">
+            <span className="font-mono text-[10px] text-[#8E9BA8] w-28 shrink-0">NOISE GATE</span>
+            <input
+              type="range"
+              min="0.004"
+              max="0.06"
+              step="0.002"
+              value={settings.noiseGate}
+              onChange={(e) => onUpdateSettings({ noiseGate: Number(e.target.value) })}
+              className="flex-1 accent-[rgb(var(--ultron-accent-rgb))] cursor-pointer"
+            />
+            <span className="font-mono text-[10px] text-[#F4F6F9] w-14 text-right tabular-nums">
+              {(settings.noiseGate * 1000).toFixed(0)} mV
+            </span>
           </div>
         </div>
 
