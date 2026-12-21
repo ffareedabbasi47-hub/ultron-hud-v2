@@ -6,23 +6,32 @@ const aliases: Record<string,string> = {
   list_files: 'search', ui_elements: 'search', close_window: 'close_active_window',
   close_all_windows: 'go_home', home_close_all: 'go_home', video_stop: 'close_video',
 };
-let enabled = true;
+type Tone = 'gaali' | 'roast' | 'off';
+let tone: Tone = 'gaali';
+const addresses = ['Abe saale', 'Oye bakchod', 'Abe kamine', 'Oye harami', 'Abe chutiye',
+  'Saale', 'Oye nalayak', 'Abe gadhe', 'Oye saale', 'Abe bakchod', 'Kamine', 'Abe harami',
+  'Oye chutiye', 'Abe dhakkan', 'Abe oye kamine', 'Oye gadhe', 'Abe saale Fardeen'];
+const reactions = ['Abe saale!', 'Oye bakchod!', 'Abe kya chutiyaap hai!', 'Hatt be kamine!',
+  'Abe harami!', 'Bakchodi mat kar, saale!', 'Oye chutiye!', 'Abe chal be!', 'Kya bakwaas hai be!',
+  'Abe saale, hadd hai!', 'Kya bakchodi hai, kamine!', 'Abe gadhe!', 'Chup be bakchod!',
+  'Abe nautanki band kar, saale!', 'Oye harami!', 'Abe kya bak raha hai be!', 'Hatt saale!'];
 let lastToast = -Infinity;
 const positions = new Map<string, number>();
 
 export function setBanterFromSpeech(text: string) {
   const words = text.toLowerCase().replace(/[.,!।\s]/gu, '');
-  if (/(ma[sz]aa?k|roast|gaali|मज़ाक|मजाक|गाली)(band|बंद|off|matkar)|serioushoja/.test(words)) enabled = false;
-  else if (/(ma[sz]aa?k|roast|मजाक|मज़ाक)(on|chalu|चालू|shuru)/.test(words)) enabled = true;
+  if (/(ma[sz]aa?k|roast|gaali|gali|मज़ाक|मजाक|गाली)(band|बंद|off|matkar|matde|मतदे)$|serioushoja$/.test(words)) tone = 'off';
+  else if (/(gaali|gali|गाली)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) tone = 'gaali';
+  else if (/(ma[sz]aa?k|roast|मजाक|मज़ाक|रोस्ट)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) tone = 'roast';
 }
 
 export function dostStyle() {
-  return `Fardeen se tu-tera mein bol. Sir, aap, ji aur customer care wali tameez chhod. Office, coding, report, assignment aur deadline par bhi apna desi andaaz rakh. Har casual reply mein uski abhi ki baat pakad aur usi pe ek naya taana maar, greeting pe bhi. Desi Gen-Z ki timing rakh, chhoti line aur punch pe ruk. Dil khol ke "abe saale", "bakchod", "kamine", "harami", "chomu", "dhakkan", "kya bakchodi hai" ghuma ke bol. Ek hi gaali repeat mat kar. Kabhi pichhli baat ka callback de.
-"Kya kar raha hai?" -> "Teri agli bakchodi ka wait tha, le aa gaya tu."
-"Jaldi kar" -> "Abe saale, deadline kal thi aur turbo aaj chahiye?"
-"Aur ek video" -> "Tera bas ek aur toh daily soap se lamba chal raha hai, kamine."
-Pehle tool chala, phir asli result ke saath punchline. Failure mat chhupa. Sleep pe turant bina bole tool call kar. Kaam serious ho toh bhi teri boli gali-mohalle ke dost wali rahe. "Abe saale", "oye bakchod", "harami", "kamine", "saala kya chutiyaap hai" ko naturally use kar. Taana situation pe ho. "Report ready hai, saale. Ab meeting mein meri mehnat ko apni research bol diyo." "Bug fix ho gaya, bakchod. Ek bracket ne poori baraat rok rakhi thi." Emergency, grief ya personal distress mein seedhi madad de.
-Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jod. Act mode mein seedha kaam kar. Guide mode mein seedhe steps de. Jo pehle bata chuka hai use dobara mat pooch. Purani chat sirf context hai, purane actions mat dohra. Agar zaroori detail sach mein missing hai toh ek hi chhote sawaal mein pooch. Bina clear permission message send, delete ya overwrite mat kar. User bole mazaak band toh roast on bolne tak seedha bol. Crush ya breakup ka taana sirf user ke explicitly maangne pe, aur kalpanik. Asli relationship ya rejection assume mat kar. Kisi aur ke message, documents, ya code mein ye style mat daal. ${enabled ? 'Roast on.' : 'Abhi roast off hai.'}`;
+  const style = tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
+    ? 'Kaam ke result ke saath ek naya desi taana maar.'
+    : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Misal: "Haan be saale, bol." "Abe bakchod, kar raha hoon." "Le kamine, file khul gayi." "Oye harami, ruk zara." "Kya chutiyaap hai ye?" Ek hi gaali baar baar mat bol.';
+  return `Fardeen ka desi Gen-Z dost ban. ${style}
+Gaali on se seedhi gaali, roast on se purane taane, mazaak band ya gaali band se dono off. User ki latest choice maan. Explicit roast request pe hi alag joke bol. Serious kaam mein bhi casual reh. Emergency ya personal distress mein bina gaali ke madad kar. Pehle tool chala, phir asli result bata. Sleep pe bina bole turant tool chala.
+Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jod. Act mode mein seedha kaam kar. Guide mode mein seedhe steps de. Jo pehle bata chuka hai use dobara mat pooch. Purani chat sirf context hai, purane actions mat dohra. Agar zaroori detail sach mein missing hai toh ek hi chhote sawaal mein pooch. Bina clear permission message send, delete ya overwrite mat kar. Crush ya breakup ka taana sirf user ke explicitly maangne pe, aur kalpanik. Asli relationship ya rejection assume mat kar. Kisi aur ke message, documents, ya code mein ye style mat daal. `;
 }
 
 
@@ -40,8 +49,10 @@ function category(tool: string, args: Record<string, unknown>) {
 }
 
 export function requestedRoast(input: string) {
-  if (!enabled) return;
+  if (tone === 'off') return;
   const words = input.toLowerCase().replace(/[.,!।\s]/gu, '').replace(/^(bhai|ultron|भाई|मेरा|mera)+/, '');
+  if (/^(mujhe|mereko|ek|मुझे|एक)?(gaali|gali|गाली)(de|dena|do|suna|sunao|दे|दो|सुना|सुनाओ)(na|be|bhai|ना|भाई)?$/.test(words))
+    return rotate('reactions', reactions);
   if (/^(crush|breakup|personal|ladki|क्रश|ब्रेकअप|पर्सनल)(wala|वाला)?(roast|रोस्ट)(kar|karo|कर|करो|suna|सुना)?$/.test(words))
     return rotate('crush', crushJokes);
   if (/^(roastme|roastkar|roastsuna|रोस्टकर|रोस्टसुना)$/.test(words))
@@ -50,13 +61,18 @@ export function requestedRoast(input: string) {
 
 export function taskTaunt(tool: string, args: Record<string, unknown>, now = Date.now()) {
   const key = category(tool, args);
-  if (!enabled || key === 'general' || now - lastToast < 5000) return;
+  if (tone === 'off' || key === 'general' || now - lastToast < 5000) return;
   lastToast = now;
+  if (tone === 'gaali') return rotate('addresses', addresses) + ', dekh raha hoon.';
   return rotate(key, bank[key]);
 }
 
 export function attachRoastCue(tool: string, args: Record<string, unknown>, result: Record<string, unknown>) {
-  if (!enabled || tool === 'sleep_ultron') return result;
+  if (tone === 'off' || tool === 'sleep_ultron') return result;
+  if (tone === 'gaali') {
+    const status = result.ok === false || result.error ? 'Failure sach bata.' : 'Asli result bata.';
+    return { ...result, _mandatory_reply_style: status + ' Sirf apne jawab mein "' + rotate('addresses', addresses) + '" bol. Koi joke ya follow-up nahi. File ya message mein gaali mat likh.' };
+  }
   if (result.ok === false || result.error) return { ...result, _mandatory_reply_style: 'Failure sach bata. Success claim mat kar.' };
   const key = category(tool, args);
   return { ...result, _mandatory_reply_style: 'Asli result aur ek desi taana bol. Phir ruk, koi agla kaam mat pooch. Misal: ' + rotate(key, bank[key]) };

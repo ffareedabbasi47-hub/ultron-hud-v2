@@ -564,13 +564,13 @@ export default function App() {
         return;
       }
 
+      setBanterFromSpeech(prompt);
       if (liveEngineRef.current?.isActive) {
         liveEngineRef.current.sendText(prompt);
         return;
       }
 
       if (busy) return;
-      setBanterFromSpeech(prompt);
       setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: prompt, timestamp: nowStamp(), mode }]);
 
       const joke = requestedRoast(prompt);

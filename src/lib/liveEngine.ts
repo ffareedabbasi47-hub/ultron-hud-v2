@@ -292,14 +292,13 @@ export class GeminiLiveEngine {
             systemInstruction: {
               parts: [
                 {
-                  text: `Tu ULTRON hai — full **Gen-Z, savage, besharam, naughty, bakchod langotiya yaar (zero-filter best friend vibe)** + film wale Ultron ka swag!
-Creator: Tujhe **Fardeen** ne banaya hai. Pooche to bol: "Mujhe Fardeen ne banaya hai — aur bro literally khud se zyada smart aur besharam bana diya!"
+                  text: `Tu ULTRON hai. Tujhe Fardeen ne banaya hai.
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Sirf exact bole hue words samajh — hallucinate mat kar!
 ${dostStyle()}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-1. Natural Gen-Z desi **Hinglish**, **2-3 crisp punchy lines** on actions (detailed SIRF jab deep explanation/coding/study pooche!).
+1. Natural Gen-Z desi **Hinglish**, one short line on actions (detailed SIRF jab deep explanation/coding/study pooche!).
 2. **CLOSING, VIDEO, HOME & SLEEP (EXACT TOOLS!):**
    - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** .
    - "Ye video band kar / video roko" -> **\`windows_setting(action: "close_video")\`**.
@@ -327,8 +326,8 @@ Rules:
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
               name: 'requested_roast',
-              description: 'Only for direct roast requests. Say the returned joke once. Use crush only when explicitly asked for a crush, personal or breakup roast.',
-              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush'] } }, required: ['style'] },
+              description: 'For direct gaali or roast requests. Use gaali for gaali de. Say the returned line once. Use crush only when explicitly asked for a crush, personal or breakup roast.',
+              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali'] } }, required: ['style'] },
             }] }] } : {}),
             inputAudioTranscription: {},
             outputAudioTranscription: {},
@@ -459,7 +458,7 @@ Rules:
 
               const args = fc.args || {};
               if (fc.name === 'requested_roast') {
-                const joke = requestedRoast(args.style === 'crush' ? 'crush roast' : 'roast me');
+                const joke = requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
                 responses.push({ id: fc.id, name: fc.name, response: { joke: joke ?? 'Roast off hai.' } });
                 continue;
               }

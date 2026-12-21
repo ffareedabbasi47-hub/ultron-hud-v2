@@ -35,3 +35,15 @@ test('2000 task combinations and 25 explicit fictional crush jokes', () => {
   setBanterFromSpeech('mazaak band');
   assert.equal(requestedRoast('personal roast'), undefined);
 });
+test('direct gaali requests rotate separately from roasts and obey off', () => {
+  setBanterFromSpeech('gaali on');
+  const first = requestedRoast('bhai gaali de');
+  assert.ok(first);
+  assert.notEqual(first, requestedRoast('गाली दे'));
+  assert.equal(requestedRoast('gaali mat de'), undefined);
+  assert.match(attachRoastCue('office_word', {}, {ok:true})._mandatory_reply_style, /Koi joke/);
+  assert.ok(bank.general.includes(requestedRoast('roast me')));
+  setBanterFromSpeech('गाली बंद');
+  assert.equal(requestedRoast('gaali de'), undefined);
+  assert.equal(taskTaunt('open_app', {}, 50000), undefined);
+});
