@@ -634,6 +634,7 @@ export async function testGeminiConnection(
 export async function runAutonomousUltron(params: {
   apiKey: string;
   model: string;
+  history?: Array<{ prompt: string; reply: string }>;
   prompt?: string;
   audioBase64?: string;
   audioMime?: string;
@@ -704,7 +705,12 @@ Core Rules:
     }
   }
 
-  const contents: Array<Record<string, unknown>> = [{ role: 'user', parts: initialParts }];
+  const contents: Array<Record<string, unknown>> = [];
+  for (const pair of params.history ?? []) {
+    contents.push({ role: 'user', parts: [{ text: pair.prompt }] });
+    contents.push({ role: 'model', parts: [{ text: pair.reply }] });
+  }
+  contents.push({ role: 'user', parts: initialParts });
   const stepLabels: string[] = [];
   const maxTurns = hasNativePc ? 16 : 1;
 

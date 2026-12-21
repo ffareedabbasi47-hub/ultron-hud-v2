@@ -131,6 +131,8 @@ export default function App() {
       }
     });
   }, []);
+  const recentChat = useRef<Array<{ prompt: string; reply: string }>>([]);
+  useEffect(() => { recentChat.current = []; }, [apiKey, mode]);
   const voiceBanterText = useRef('');
   const pushToast = useCallback((msg: string) => {
     setToast(msg);
@@ -602,6 +604,7 @@ export default function App() {
         const res = await runAutonomousUltron({
           apiKey,
           model: settings.model,
+          history: recentChat.current.filter(item => item.prompt && item.reply),
           prompt,
           mode,
           screenDataUrl: freshFrame,
@@ -630,6 +633,7 @@ export default function App() {
           },
         });
 
+        recentChat.current = [...recentChat.current, { prompt: prompt.slice(0, 1500), reply: res.reply.slice(0, 1500) }].slice(-3);
         setApiConnected(true);
         if (res.latencyMs > 0 && res.latencyMs < 15000) {
           setLatencyMs(res.latencyMs);

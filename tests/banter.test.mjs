@@ -12,3 +12,11 @@ test('task banter, cooldown, failure and quiet mode', () => {
   setBanterFromSpeech('roast on');
   assert.ok(taskTaunt('windows_setting', {action:'go_home'}, 9000));
 });
+test('office tasks rotate contextual jokes and finish without a follow-up', () => {
+  setBanterFromSpeech('roast on');
+  const cue = () => attachRoastCue('office_edit_word', {}, {ok:true})._mandatory_reply_style;
+  const first = cue();
+  assert.match(first, /agla kaam mat pooch/);
+  assert.match(first, /report|font/);
+  assert.notEqual(first, cue());
+});
