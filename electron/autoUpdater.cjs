@@ -102,6 +102,8 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
     message: '',
   };
   let downloading = false;
+  let installing = false;
+  let digest = '';
 
   const emit = (patch) => {
     state = { ...state, ...patch };
@@ -113,7 +115,7 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
   };
 
   async function checkAndAutoDownload(manual = false) {
-    if (downloading) return state;
+    if (downloading || installing) return state;
     try {
       emit({ status: 'checking', message: 'Checking GitHub releases…' });
       const data = await fetchJson(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`);
@@ -142,6 +144,10 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
 
       const destDir = path.join(os.tmpdir(), 'ultron-auto-update');
       const installerPath = path.join(destDir, String(exeAsset.name));
+      digest = String(exeAsset.digest || '').toLowerCase();
+      if (!/^sha256:[a-f0-9]{64}$/.test(digest) || exeAsset.name !== 'ULTRON-' + latestVer + '-Setup.exe') {
+        throw new Error('Unexpected release asset or missing SHA-256');
+      }
       const expectedSize = Number(exeAsset.size || 0);
 
       // Skip re-downloading if this exact installer is already completely downloaded on disk (prevents EBUSY!)
@@ -202,81 +208,41 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
     }
   }
 
-  function installNow() {
-    if (!state.installerPath || !fs.existsSync(state.installerPath)) {
-      return { ok: false, error: 'Installer not found' };
+  async function installNow() {
+    if (installing || state.status !== 'ready' || !app.isPackaged) {
+      return { ok: false, error: 'Update is not ready' };
     }
+    installing = true;
     try {
-      const instPath = state.installerPath;
-      const exePath = process.execPath;
-      const installDir = path.dirname(exePath);
-      const logPath = path.join(app.getPath('userData'), 'ultron.log');
-      const scriptPath = path.join(os.tmpdir(), 'ultron-auto-update', 'apply-update.ps1');
-      fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
-
-      const esc = (s) => String(s || '').replace(/'/g, "''");
-      // Dedicated .ps1 trampoline: waits for ALL ULTRON processes & stale setups to exit,
-      // passes explicit /S /D=<installDir> (unquoted last arg per NSIS spec!), logs exit code,
-      // verifies install, cleans old cached setups, and relaunches the updated ULTRON.exe!
-      const psScript = [
-        `$ErrorActionPreference = 'Continue'`,
-        `$log = '${esc(logPath)}'`,
-        `function L($m) { try { Add-Content -Path $log -Value ("[" + (Get-Date).ToUniversalTime().ToString("o") + "] UPDATER_PS: " + $m) -Encoding UTF8 } catch {} }`,
-        `$inst = '${esc(instPath)}'`,
-        `$exe = '${esc(exePath)}'`,
-        `$dir = '${esc(installDir)}'`,
-        `$targetPid = ${process.pid}`,
-        `L "start inst=$inst dir=$dir pid=$targetPid"`,
-        `# 1) Wait for main + child ULTRON processes to exit cleanly`,
-        `for ($i = 0; $i -lt 20; $i++) {`,
-        `  $alive = @(Get-Process -Name 'ULTRON' -ErrorAction SilentlyContinue)`,
-        `  if ($alive.Count -eq 0) { break }`,
-        `  if ($i -eq 8) { L "force-stopping $($alive.Count) lingering ULTRON procs"; $alive | Stop-Process -Force -ErrorAction SilentlyContinue }`,
-        `  Start-Sleep -Milliseconds 500`,
-        `}`,
-        `# 2) Clear any stale hung ULTRON-*-Setup installers from earlier runs`,
-        `$oldSetups = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^ULTRON-.*-Setup' })`,
-        `if ($oldSetups.Count -gt 0) { L "stopping $($oldSetups.Count) stale setup procs"; $oldSetups | Stop-Process -Force -ErrorAction SilentlyContinue }`,
-        `Start-Sleep -Milliseconds 1500`,
-        `# 3) Run NSIS silently with explicit /D=$dir (MUST be unquoted and last arg for NSIS!)`,
-        `$argStr = "/S /D=$dir"`,
-        `L "launching installer args=$argStr"`,
-        `$p = Start-Process -FilePath $inst -ArgumentList $argStr -Wait -PassThru`,
-        `$code = if ($p) { $p.ExitCode } else { -1 }`,
-        `L "installer finished exitCode=$code"`,
-        `if ($code -ne 0) {`,
-        `  Start-Sleep -Seconds 2`,
-        `  L "retrying installer once"`,
-        `  $p = Start-Process -FilePath $inst -ArgumentList $argStr -Wait -PassThru`,
-        `  $code = if ($p) { $p.ExitCode } else { -1 }`,
-        `  L "retry finished exitCode=$code"`,
-        `}`,
-        `Start-Sleep -Milliseconds 800`,
-        `if ($code -eq 0) {`,
-        `  Get-ChildItem (Split-Path $inst -Parent) -Filter 'ULTRON-*-Setup.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue`,
-        `}`,
-        `if (Test-Path $exe) {`,
-        `  L "relaunching $exe"`,
-        `  Start-Process -FilePath $exe`,
-        `} else {`,
-        `  L "ERROR exe missing at $exe"`,
-        `}`,
-      ].join('\r\n');
-
-      fs.writeFileSync(scriptPath, '\uFEFF' + psScript, 'utf8');
-      logLine?.(`AutoUpdater: launching ps1 trampoline ${scriptPath} -> ${installDir}`);
-      const child = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-        { detached: true, stdio: 'ignore', windowsHide: true }
-      );
+      const dir = app.getPath('userData');
+      const helper = path.join(dir, 'apply-update.ps1');
+      const ready = helper + '.' + process.pid + '.ready';
+      fs.rmSync(ready, { force: true });
+      fs.copyFileSync(path.join(__dirname, 'apply-update.ps1'), helper);
+      const child = spawn(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
+          '-File', helper, state.installerPath, process.execPath, state.latestVersion,
+          digest.slice(7), String(process.pid), ready],
+        { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+      let failure;
+      child.once('error', err => { failure = err; });
       child.unref();
-      setTimeout(() => {
-        app.exit(0);
-      }, 250);
-      return { ok: true };
+      for (let i = 0; i < 200; i++) {
+        if (failure) throw failure;
+        if (child.exitCode !== null) throw new Error('Update helper failed. See updater.log');
+        if (fs.existsSync(ready)) {
+          logLine?.('Updater verified installer, exiting for v' + state.latestVersion);
+          setTimeout(() => app.exit(0), 250);
+          return { ok: true };
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      child.kill();
+      throw new Error('Updater timed out');
     } catch (err) {
-      logLine?.(`AutoUpdater installNow err: ${err.message}`);
+      installing = false;
+      logLine?.('Update failed: ' + err.message);
+      emit({ status: 'error', message: err.message });
       return { ok: false, error: err.message };
     }
   }
