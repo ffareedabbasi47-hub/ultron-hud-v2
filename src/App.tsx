@@ -413,6 +413,21 @@ export default function App() {
       },
       onTranscript: (role, text) => {
         if (!text.trim()) return;
+        // Voice safety-net: if user literally says "soja / so ja / good night ultron / live band kar", sleep cleanly!
+        if (role === 'user' && /\b(so\s*ja|soja|good\s*night\s*ultron|go\s*to\s*sleep|live\s*(session\s*)?band\s*kar)\b/i.test(text)) {
+          window.setTimeout(() => {
+            if (liveEngineRef.current?.isActive) {
+              liveEngineRef.current.disconnect();
+              liveEngineRef.current = null;
+              setLiveActive(false);
+              setLivePaused(false);
+              setSpeaking(false);
+              setCoreState('idle');
+              window.ultronNative?.updateTopBar?.({ visible: false });
+              pushToast('ULTRON so gaya — jab chahiye tab jaga dena!');
+            }
+          }, 3400);
+        }
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           const normIncoming = text.trim().toLowerCase();
@@ -436,6 +451,19 @@ export default function App() {
       },
       onMicTx: (kbps) => setMicTxKbps(kbps),
       onLatency: (ms) => setLatencyMs(ms),
+      onSleepRequested: () => {
+        liveEngineRef.current?.disconnect();
+        liveEngineRef.current = null;
+        setLiveActive(false);
+        setLivePaused(false);
+        setSpeaking(false);
+        setMicLevel(0);
+        setAiLevel(0);
+        setMicTxKbps(0);
+        setCoreState('idle');
+        window.ultronNative?.updateTopBar?.({ visible: false });
+        pushToast('ULTRON so gaya — GOOD NIGHT!');
+      },
       onToolStep: (step) => {
         setSteps((prev) => {
           if (!step.result) {

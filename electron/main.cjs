@@ -1307,10 +1307,15 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Clicked' : 'Not found' }, true);
       return res;
     }
+    case 'sleep_ultron': {
+      sendPet({ mode: 'idle', status: 'So raha hoon…' }, true);
+      logLine('sleep_ultron requested');
+      return { ok: true, sleeping: true, note: 'Live session closing after goodbye line.' };
+    }
     case 'windows_setting': {
       const act = String(args.action || '').toLowerCase();
-      sendPet({ mode: 'working', status: act === 'close_all_windows' ? 'Closing all…' : act === 'app_close' ? `Closing ${String(args.value || '').slice(0, 8)}` : `Setting…` }, true);
-      if (act === 'close_all_windows' || act === 'close_all') {
+      sendPet({ mode: 'working', status: (act === 'close_all_windows' || act === 'go_home' || act === 'home_close_all') ? 'Closing all…' : (act === 'close_video' || act === 'video_stop') ? 'Stop video…' : act === 'close_active_window' ? 'Close win…' : act === 'app_close' ? `Closing ${String(args.value || '').slice(0, 8)}` : `Setting…` }, true);
+      if (act === 'close_all_windows' || act === 'close_all' || act === 'go_home' || act === 'home_close_all') {
         let closedInternal = 0;
         for (const [cid, w] of Array.from(connectedWindows.entries())) {
           if (w && !w.isDestroyed()) { w.close(); closedInternal++; }
@@ -1318,8 +1323,9 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
         }
         const ext = await pc.windowsSetting(args);
         const totalClosed = closedInternal + (Number(ext.closedCount) || 0);
-        sendPet({ mode: 'done', status: `Closed ${totalClosed}` }, true);
-        return { ok: true, action: act, closedConnected: closedInternal, closedExternal: Number(ext.closedCount) || 0, totalClosed };
+        logLine(`windows_setting ${act} internal=${closedInternal} external=${Number(ext.closedCount) || 0}`);
+        sendPet({ mode: 'done', status: act === 'go_home' || act === 'home_close_all' ? 'Home clean!' : `Closed ${totalClosed}` }, true);
+        return { ok: true, action: act, closedConnected: closedInternal, closedExternal: Number(ext.closedCount) || 0, totalClosed, minimizedToHome: Boolean(ext.minimizedToHome) };
       }
       if (act === 'app_close') {
         const needle = String(args.value || '').toLowerCase().trim();

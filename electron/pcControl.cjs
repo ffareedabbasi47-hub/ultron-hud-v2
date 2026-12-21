@@ -901,9 +901,99 @@ async function windowsSetting({ action = '', value = '' } = {}) {
     return r.ok ? { ok: true, length: val.length } : { ok: false, error: r.error };
   }
 
-  if (act === 'close_all_windows' || act === 'close_all') {
-    const r = await runFastValue(`$skip = @('ULTRON','explorer','dwm','TextInputHost','ApplicationFrameHost','SearchHost','ShellExperienceHost','StartMenuExperienceHost','SystemSettings'); $closed = 0; Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle.Trim() -ne '' -and ($skip -notcontains $_.ProcessName) } | ForEach-Object { if ($_.CloseMainWindow()) { $closed++ } }; "$closed"`, 6000);
-    return r.ok ? { ok: true, action: act, closedCount: Number(r.value) || 0 } : { ok: false, error: r.error };
+  if (act === 'media_play_pause' || act === 'media_stop' || act === 'media_next' || act === 'media_prev') {
+    const vk = act === 'media_play_pause' ? 179 : act === 'media_stop' ? 178 : act === 'media_next' ? 176 : 177;
+    const r = await runFast(`$wsh = New-Object -ComObject WScript.Shell; $wsh.SendKeys([char]${vk})`, 4000);
+    return { ok: r.ok, action: act, error: r.error };
+  }
+
+  if (act === 'close_video' || act === 'video_stop' || act === 'stop_video') {
+    // 1) Stop global media playback immediately (VK_MEDIA_STOP = 178)
+    // 2) Close local video players (VLC / Media Player / Movies & TV)
+    // 3) Focus any browser window playing YouTube/Netflix/video and close ONLY that tab (Ctrl+W)!
+    const cmd = `
+$wsh = New-Object -ComObject WScript.Shell
+$wsh.SendKeys([char]178)
+$closedPlayers = 0
+$vidProcs = Get-Process | Where-Object { $_.ProcessName -match '^(vlc|wmplayer|Microsoft\\.Media\\.Player|Video\\.UI|mpv|PotPlayer)' }
+foreach ($vp in $vidProcs) {
+  if ($vp.CloseMainWindow()) { $closedPlayers++ } else { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue; $closedPlayers++ }
+}
+$closedTab = $false
+$ytWin = Get-Process | Where-Object {
+  $_.MainWindowHandle -ne 0 -and $_.ProcessName -ne 'ULTRON' -and
+  ($_.MainWindowTitle -match 'YouTube|Netflix|Hotstar|Prime Video|Vimeo|Dailymotion|Watch')
+} | Select-Object -First 1
+if ($ytWin) {
+  [UInput]::ShowWindow($ytWin.MainWindowHandle, 9) | Out-Null
+  [UInput]::SetForegroundWindow($ytWin.MainWindowHandle) | Out-Null
+  Start-Sleep -Milliseconds 180
+  [System.Windows.Forms.SendKeys]::SendWait('^w')
+  $closedTab = $true
+}
+"players=$closedPlayers|tab=$closedTab"
+`;
+    const r = await runFastValue(cmd, 6500);
+    return r.ok ? { ok: true, action: act, detail: r.value } : { ok: false, error: r.error };
+  }
+
+  if (act === 'close_active_window' || act === 'close_window') {
+    const cmd = `
+$hwnd = [UInput]::GetTopNonUltronWindow()
+if ($hwnd -eq [IntPtr]::Zero) { throw 'No open user window found' }
+$pidOut = 0
+[UInput]::GetWindowThreadProcessId($hwnd, [ref]$pidOut) | Out-Null
+$proc = Get-Process -Id $pidOut -ErrorAction SilentlyContinue
+$title = if ($proc) { "$($proc.ProcessName)|$($proc.MainWindowTitle)" } else { "window" }
+[UInput]::ShowWindow($hwnd, 9) | Out-Null
+[UInput]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 120
+$did = $false
+if ($proc) { $did = $proc.CloseMainWindow() }
+if (-not $did) { [System.Windows.Forms.SendKeys]::SendWait('%{F4}'); $did = $true }
+"$title"
+`;
+    const r = await runFastValue(cmd, 5500);
+    return r.ok ? { ok: true, action: act, closed: r.value } : { ok: false, error: r.error };
+  }
+
+  if (act === 'close_all_windows' || act === 'close_all' || act === 'go_home' || act === 'home_close_all') {
+    const minimizeAfter = act === 'go_home' || act === 'home_close_all';
+    const cmd = `
+$wsh = New-Object -ComObject WScript.Shell
+$wsh.SendKeys([char]178)
+$skip = @('ULTRON','explorer','dwm','TextInputHost','SearchHost','ShellExperienceHost','StartMenuExperienceHost','RuntimeBroker','sihost','ctfmon','LockApp')
+$targets = @(Get-Process | Where-Object {
+  $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle.Trim() -ne '' -and ($skip -notcontains $_.ProcessName)
+})
+$closed = 0
+$ids = @()
+foreach ($p in $targets) {
+  $ids += $p.Id
+  try {
+    if ($p.CloseMainWindow()) { $closed++ }
+  } catch {}
+}
+Start-Sleep -Milliseconds 420
+# Force-close any stubborn user app windows still hanging around
+foreach ($id in $ids) {
+  $still = Get-Process -Id $id -ErrorAction SilentlyContinue
+  if ($still -and ($skip -notcontains $still.ProcessName) -and $still.MainWindowHandle -ne 0) {
+    try { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; $closed++ } catch {}
+  }
+}
+# Also close stray File Explorer folder windows safely (without killing desktop shell)
+try {
+  $shellApp = New-Object -ComObject Shell.Application
+  foreach ($w in @($shellApp.Windows())) {
+    try { $w.Quit(); $closed++ } catch {}
+  }
+  ${minimizeAfter ? '$shellApp.MinimizeAll()' : ''}
+} catch {}
+"$closed"
+`;
+    const r = await runFastValue(cmd, 8500);
+    return r.ok ? { ok: true, action: act, closedCount: Number(r.value) || 0, minimizedToHome: minimizeAfter } : { ok: false, error: r.error };
   }
 
   if (act === 'app_close') {
@@ -912,19 +1002,22 @@ async function windowsSetting({ action = '', value = '' } = {}) {
       excel: 'excel', 'ms excel': 'excel',
       ppt: 'powerpnt', powerpoint: 'powerpnt', 'ms powerpoint': 'powerpnt',
       vscode: 'code', 'vs code': 'code',
-      chrome: 'chrome', 'google chrome': 'chrome',
+      chrome: 'chrome', 'google chrome': 'chrome', browser: 'chrome',
       edge: 'msedge',
       notepad: 'notepad',
       calculator: 'CalculatorApp', calc: 'CalculatorApp',
       spotify: 'spotify', whatsapp: 'whatsapp',
       outlook: 'outlook', paint: 'mspaint',
       explorer: 'explorer', terminal: 'WindowsTerminal',
+      settings: 'SystemSettings',
+      vlc: 'vlc', video: 'Microsoft.Media.Player', media: 'Microsoft.Media.Player',
+      photos: 'Microsoft.Photos',
     };
     const key = val.toLowerCase().replace(/\.exe$/i, '').trim();
     const mapped = aliases[key] || key;
     const safe = mapped.replace(/'/g, "''");
     if (!safe) return { ok: false, error: 'App name required' };
-    const r = await runFastValue(`$procs = Get-Process | Where-Object { $_.ProcessName -ne 'ULTRON' -and ($_.ProcessName -like '*${safe}*' -or ($_.MainWindowTitle -and $_.MainWindowTitle -like '*${safe}*')) }; if (-not $procs) { throw 'App not running' }; $cnt = 0; foreach ($p in $procs) { if ($p.CloseMainWindow()) { $cnt++ } }; if ($cnt -eq 0) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; $cnt = @($procs).Count }; "$cnt"`, 5000);
+    const r = await runFastValue(`$procs = @(Get-Process | Where-Object { $_.ProcessName -ne 'ULTRON' -and ($_.ProcessName -like '*${safe}*' -or ($_.MainWindowTitle -and $_.MainWindowTitle -like '*${safe}*')) }); if ($procs.Count -eq 0) { throw 'App not running' }; $cnt = 0; foreach ($p in $procs) { if ($p.CloseMainWindow()) { $cnt++ } }; Start-Sleep -Milliseconds 320; foreach ($p in $procs) { $s = Get-Process -Id $p.Id -ErrorAction SilentlyContinue; if ($s -and $s.ProcessName -ne 'explorer') { Stop-Process -Id $s.Id -Force -ErrorAction SilentlyContinue; $cnt++ } }; "$cnt"`, 6000);
     return r.ok ? { ok: true, closed: val, count: Number(r.value) || 1 } : { ok: false, error: r.error };
   }
 
