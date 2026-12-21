@@ -20,7 +20,7 @@ export class MicLeveler {
     }
     if (speaking) this.held = 8;
     else this.held = Math.max(0, this.held - 1);
-    const ceiling = !boost ? 3.5 : playing ? 3 : 16;
+    const ceiling = !boost ? 3.5 : playing ? 6 : 16;
     const target = this.held ? Math.max(1, Math.min(ceiling, 0.075 / Math.max(0.0001, rms))) : 1;
     this.gain += (target - this.gain) * (target > this.gain ? 0.45 : 0.25);
     this.gain = Math.min(this.gain, ceiling, 0.92 / Math.max(peak, 0.001));
@@ -32,9 +32,9 @@ export function detection(fast: boolean) {
   return {
     disabled: false,
     startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-    endOfSpeechSensitivity: fast ? 'END_SENSITIVITY_HIGH' : 'END_SENSITIVITY_LOW',
-    prefixPaddingMs: 280,
-    silenceDurationMs: fast ? 150 : 420,
+    endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+    prefixPaddingMs: 350,
+    silenceDurationMs: fast ? 950 : 1500,
   };
 }
 

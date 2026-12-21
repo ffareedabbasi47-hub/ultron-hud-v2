@@ -31,6 +31,11 @@ test('16 kHz worklet keeps sample order over irregular chunk boundaries', () => 
   assert.equal(mic.offset,128);
 });
 test('allows longer pauses with fast replies off',()=>{
-  assert.equal(detection(true).silenceDurationMs,150);
+  assert.equal(detection(true).silenceDurationMs,950);
+  assert.equal(detection(false).silenceDurationMs,1500);
+  for (const fast of [true,false]) {
+    assert.equal(detection(fast).endOfSpeechSensitivity,'END_SENSITIVITY_LOW');
+    assert.equal(detection(fast).startOfSpeechSensitivity,'START_SENSITIVITY_HIGH');
+  }
   assert.ok(detection(false).silenceDurationMs > detection(true).silenceDurationMs);
 });

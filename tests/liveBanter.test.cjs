@@ -108,3 +108,26 @@ test('screen sharing skips overlapping captures and never sends a stale frame du
   await next;
   assert.equal(socket.sent.length,1);
 });
+
+test('sustained quiet speech cancels pending banter before cloud transcription', async ()=>{
+  const engine=new GeminiLiveEngine({onAudioLevel(){}});
+  WebSocket.OPEN=1;
+  engine.ws=new WebSocket();
+  engine.ws.readyState=1;
+  engine.setupDone=true;
+  engine.micStream={};
+  const node=()=>({connect(other){return other},gain:{},frequency:{}});
+  engine.micCtx={sampleRate:16000,createMediaStreamSource:node,createGain:node,
+    createBiquadFilter:node,createScriptProcessor:node};
+  window.setInterval=()=>1;
+  await engine.attachMicPump();
+  engine.extraTurn={input:'hello',answer:'Hello!'};
+  const feed=amp=>engine.micNode.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(256).fill(amp)}});
+  feed(.001);
+  feed(0);
+  for(let i=0;i<5;i++) feed(.001);
+  assert.ok(engine.extraTurn);
+  feed(.001);
+  assert.equal(engine.extraTurn,undefined);
+  assert.equal(engine.ws.sent.length,8);
+});

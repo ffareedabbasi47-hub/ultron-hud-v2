@@ -76,7 +76,7 @@ test('plain chat gets slang without double roasting or changing a requested draf
 });
 
 import {liveBanter} from '../src/lib/roast.ts';
-test('live roaster expands short answers, respects brief requests and leaves full answers alone', () => {
+test('live roaster expands short answers, respects brief requests and skips very long answers', () => {
   setTone('mixed');
   assert.ok(slangGroups.flat().includes(liveBanter('hello','Hello!')));
   const alarm = liveBanter('alarm laga', 'Done.');
@@ -87,7 +87,8 @@ test('live roaster expands short answers, respects brief requests and leaves ful
   assert.equal(liveBanter('alarm laga', 'What time?'), '');
   assert.equal(liveBanter('hey', 'Abe saale, bol!'), '');
   setTone('off');setTone('mixed');
-  assert.equal(liveBanter('hello', 'Long detailed reply '.repeat(12)), '');
+  assert.ok(slangGroups.flat().includes(liveBanter('hello', 'Long detailed reply '.repeat(12))));
+  assert.equal(liveBanter('hello', 'Long detailed reply '.repeat(25)), '');
   setTone('off');
   assert.equal(liveBanter('bore ho raha hu', 'OK'), '');
 });
@@ -121,11 +122,16 @@ test('deck resumes across restarts and stores only indices', () => {
 });
 test('chat and live share slang history and preserve drafts',()=>{
   setTone('gaali');
-  const lines = Array.from({length:15},(_,i)=>i%2 ? styleReply('hello','Oye harami, bol!') : liveBanter('hi','Hello!'));
+  const lines = Array.from({length:66},(_,i)=>i%2 ? styleReply('hello','Oye harami, bol!') : liveBanter('hi','Hello!'));
   assert.ok(lines.every(x=>!x.includes('harami')));
   const ids = lines.map(x=>slangGroups.findIndex(group=>group.some(y=>y.split(',')[0]===x.split(/[!,]/)[0])));
   assert.ok(!ids.includes(-1));
   assert.equal(new Set(ids).size,15);
+  for (let i=0;i<ids.length;i+=6) {
+    const batch=ids.slice(i,i+6);
+    assert.equal(new Set(batch).size,6);
+    assert.deepEqual(batch.filter(id=>[0,2,5,7].includes(id)).sort(),[0,2,5,7]);
+  }
   assert.equal(styleReply('translate verbatim','Harami, bol!'),'Harami, bol!');
 });
 test('personal joke every 3 to 5 casual replies and never on commands',()=>{

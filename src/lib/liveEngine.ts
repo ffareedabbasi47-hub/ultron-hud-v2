@@ -288,9 +288,9 @@ export class GeminiLiveEngine {
                 {
                   text: `Tu ULTRON hai. Tujhe Fardeen ne banaya hai.
 ${liveContextLine}
-Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
+Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Chhoti pause, hesitation ya adhuri baat pe mat bol. Pehle poora sawaal sun, phir jawab ya tool call kar. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
 ${dostStyle()}
-In Gaalibaaz or gaali mode, for casual chat use requested_roast style address once per turn if available. Use its exact opening naturally with your actual answer. Never invent a nickname or reuse a previous one. For tasks use only the result cue. Skip this for serious topics, drafts, sleep or brief replies.
+In Gaalibaaz or gaali mode, for casual chat use requested_roast style address once per turn if available. Say the supplied address aloud exactly once with your actual answer, even in longer casual replies. Never invent a nickname or reuse a previous one. For tasks use only the result cue. Skip this for serious topics, drafts, sleep or brief replies.
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
@@ -353,8 +353,6 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
           if (sc.interrupted) {
             this.clearAudioQueue();
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
-          }
-          if (sc.interrupted) {
             answer = '';
             utterance = '';
             usedTool = false;
@@ -525,6 +523,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     sink.gain.value = 0;
     this.micSink = sink;
     const leveler = new MicLeveler();
+    let speechSamples = 0;
     const pump = (raw: Float32Array) => {
       if (this.micCtx !== ctx) return;
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
@@ -545,6 +544,11 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
         this.callbacks.onAudioLevel(level, 'mic');
       }
 
+      // Stop a queued or playing aside before the server transcript arrives.
+      speechSamples = frame.speaking ? speechSamples + raw.length : 0;
+      if (speechSamples >= ctx.sampleRate * 0.096 && (this.extraTurn || this.extraTimer !== undefined)) {
+        this.cancelExtra();
+      }
       if (frame.speaking && !aiActive) {
         this.lastUserSpeechAt = performance.now();
         this.awaitingFirstAudio = true;

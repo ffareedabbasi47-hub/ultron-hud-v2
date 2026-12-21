@@ -25,7 +25,16 @@ function nextSlang() {
   const family = rotate('families', families);
   return rotate('slang-' + family, slangGroups[Number(family)]);
 }
-function address() { return nextSlang().split(',')[0]; }
+// Casual replies share a weighted rotation. Explicit gaali requests still
+// traverse all 150 lines before repeating.
+const priority = ['0', '2', '5', '7']; // bhosdk, loude, gaandu, jhaantu
+const other = families.filter(id => !priority.includes(id));
+function casualSlang() {
+  const slot = rotate('intensity', ['strong', 'strong', 'other']);
+  const id = slot === 'strong' ? rotate('priority', priority) : rotate('other', other);
+  return rotate('casual-' + id, slangGroups[Number(id)]);
+}
+function address() { return casualSlang().split(',')[0]; }
 function mixedLine(key: string) {
   const line = rotate(key, bank[key]);
   return tone === 'mixed' ? address() + line.slice(line.indexOf(',')) : line;
@@ -149,12 +158,15 @@ export function liveBanter(input: string, answer: string) {
   if (!input.trim() || !answer.trim() || exclude.test(input) || exclude.test(answer) ||
       /short|brief|one word|sirf|bas jawab|chhota|छोटा|सिर्फ|चुप|बस जवाब/i.test(input) ||
       /[?？]$/.test(answer.trim()) && !/help|madad|मदद|सहायता/i.test(answer)) return '';
-  if (answer.trim().split(/\s+/).length > 18 || answer.length > 140) return '';
+  if (answer.trim().split(/\s+/).length > 18 || answer.length > 140) {
+    if (tone !== 'mixed' || familiar.test(answer) || answer.length > 420) return '';
+    return casualSlang();
+  }
   const topic = callTopics.find(([pattern]) => pattern.test(input))?.[1];
   if (familiar.test(answer)) {
     if (!topic || answer.trim().split(/\s+/).length > 6) return '';
     return rotate(topic, bank[topic]).split(', ').slice(1).join(', ');
   }
   if (topic) return mixedLine(topic);
-  return tone === 'mixed' ? nextSlang() : rotate('all-roasts', roasts);
+  return tone === 'mixed' ? casualSlang() : rotate('all-roasts', roasts);
 }
