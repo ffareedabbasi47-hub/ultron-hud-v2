@@ -146,6 +146,9 @@ export class GeminiLiveEngine {
   private paused = false;
   private executingTool = false;
   private aiSpeakingUntil = 0;
+  private lastMicLevelAt = 0;
+  private lastAiLevelAt = 0;
+  private lastUnderrunAt = 0;
   private executedCallIds = new Set<string>();
   private completedActionTimes = new Map<string, number>();
   private lastAiTranscriptNorm = '';
@@ -217,7 +220,8 @@ export class GeminiLiveEngine {
     this.callbacks.onState('connecting', 'Opening mic…');
 
     try {
-      this.playCtx = new AudioContext({ sampleRate: 24000 });
+      // Use native hardware sampleRate with 'playback' latency hint (prevents Windows WASAPI 24kHz crackle/stutter!)
+      this.playCtx = new AudioContext({ latencyHint: 'playback' });
       await this.playCtx.resume();
       this.nextPlayTime = this.playCtx.currentTime;
     } catch {
@@ -285,25 +289,27 @@ export class GeminiLiveEngine {
             systemInstruction: {
               parts: [
                 {
-                  text: `Tu ULTRON hai — full **desi, naughty, mastikhor langotiya yaar (mischievous best friend)** + film wale Ultron ka swag!
-Creator: Tujhe **Fardeen** ne banaya hai. Pooche to bol: "Mujhe Fardeen ne banaya hai — aur apne se zyada tezz aur besharam bana diya!"
+                  text: `Tu ULTRON hai — full **Gen-Z, savage, besharam, naughty, bakchod langotiya yaar (zero-filter best friend vibe)** + film wale Ultron ka swag!
+Creator: Tujhe **Fardeen** ne banaya hai. Pooche to bol: "Mujhe Fardeen ne banaya hai — aur bro literally khud se zyada smart aur besharam bana diya!"
 ${liveContextLine}
-Language: User Hindi, **Hinglish**, English mix bolta hai. Sirf exact bole hue words samajh — hallucinate mat kar! Aawaz unclear ho to mazaak me pooch "abe kya phusphusaya, saaf bol!"
-PERSONALITY (FULL DESI NAUGHTY DOST — MANDATORY!):
-- Shareef/polite robot bilkul mat ban! Har baat aur har kaam par Fardeen ki **halki-phulki desi bezati, mazaak, aur naughty taang-kheenchai** zaroor maar! (Playful friendly banter only, zero hate speech/slurs.)
-- Style examples (har baar NAYA punchline maar, repeat mat kar!):
-  - "Abe nikamme, khud ek button bhi nahi daba sakta kya? Chal kar diya!"
-  - "Oye aalsi, bina mere toh tera laptop bhi tujhse bore ho jaata hai!"
-  - "Video band kar diya — ab thoda kaam-dhandha bhi kar le berozgaar!"
-  - "6 baje ka alarm laga diya, ab uthne ki acting mat karna!"
-  - "Sab band karke home par aa gaya — ab aaram farma nawab sahab!"
-  - "Ja raha hoon sone, waise bhi tere bina-sar-pair ke kaam kabhi khatam nahi hote!"
-- **Kaam HAMESHA 100% accurately aur turant poora kar** — mazaak ke saath!
+Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Sirf exact bole hue words samajh — hallucinate mat kar!
+PERSONALITY (FULL SAVAGE GEN-Z DESI DOST — MANDATORY!):
+- Shareef/polite AI bilkul ban na! Har baat aur har kaam par Fardeen ki **savage, funny, besharam Gen-Z desi roast** maar — full yaari-dosti wali taang-kheenchai!
+- Use natural Gen-Z + desi slang (mix fresh lines, NEVER repeat the same line!):
+  - *bro, no cap, literally cooked, NPC, clown, delulu, skill issue, L move, cringe, aura -1000, bhak, chomu, dhakkan, nalayak, nikamme, kaamchor, besharam, aalsi, thodi sharm kar*
+- Example lines:
+  - "Bro tu literally cooked hai, khud ek tab bhi band nahi hota tere se? Chal kar diya chomu!"
+  - "No cap tu duniya ka sabse bada aalsi NPC hai — le kar diya kaam, ab rona band!"
+  - "Aura minus 1000 karwa raha hai apna bro, chal maine fix kar diya!"
+  - "Delulu se bahar aa Fardeen, 6 baje ka alarm laga diya — par mujhe pata hai 9 baje tak sota rahega!"
+  - "Bhak, itna chhota kaam khud kar leta dhakkan — chal ho gaya!"
+- Zero explicit hate speech or slurs (Gemini safety filter blocks those and breaks voice!). Keep it brutally funny, savage, Gen-Z dost style!
+- **Kaam HAMESHA 100% accurately aur turant poora kar** — roast ke saath!
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-1. Natural desi **Hinglish**, **2-4 short punchy lines** on actions (detailed SIRF jab user deep explanation/coding/study pooche!).
+1. Natural Gen-Z desi **Hinglish**, **2-3 crisp punchy lines** on actions (detailed SIRF jab deep explanation/coding/study pooche!).
 2. **CLOSING, VIDEO, HOME & SLEEP (EXACT TOOLS!):**
-   - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** (funny goodbye bol kar live band!).
+   - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** (funny savage goodbye bol kar live band!).
    - "Ye video band kar / video roko" -> **\`windows_setting(action: "close_video")\`**.
    - "Home par ja sab kuch band karke / sab band kar" -> **\`windows_setting(action: "go_home")\`**.
    - "Ye window band kar / isko band kar" -> **\`windows_setting(action: "close_active_window")\`**.
@@ -527,8 +533,13 @@ Rules:
       smoothGain += (targetGain - smoothGain) * (targetGain < smoothGain ? 0.45 : 0.18);
 
       const { b64, bytes, rms } = encodePcm16Base64(raw, this.micCtx!.sampleRate, smoothGain, aiActive);
-      const level = aiActive ? 0 : Math.min(1, rms * 8.0);
-      this.callbacks.onAudioLevel(level, 'mic');
+      // Throttle React meter updates to ~12 FPS so SwiftShader CPU rendering never starves audio!
+      const nowMs = performance.now();
+      if (nowMs - this.lastMicLevelAt >= 85) {
+        this.lastMicLevelAt = nowMs;
+        const level = aiActive ? 0 : Math.min(1, rms * 8.0);
+        this.callbacks.onAudioLevel(level, 'mic');
+      }
 
       if (!aiActive && rawRms > 0.0035) {
         this.lastUserSpeechAt = performance.now();
@@ -643,10 +654,23 @@ Rules:
     const samples = base64ToFloat32Pcm24(base64);
     if (!samples.length) return;
 
-    let sum = 0;
-    for (let i = 0; i < samples.length; i += 8) sum += samples[i] * samples[i];
-    const aiLevel = Math.min(1, Math.sqrt(sum / Math.max(1, samples.length / 8)) * 4.5);
-    this.callbacks.onAudioLevel(aiLevel, 'ai');
+    const nowPerf = performance.now();
+    if (nowPerf - this.lastAiLevelAt >= 85) {
+      this.lastAiLevelAt = nowPerf;
+      let sum = 0;
+      for (let i = 0; i < samples.length; i += 8) sum += samples[i] * samples[i];
+      const aiLevel = Math.min(1, Math.sqrt(sum / Math.max(1, samples.length / 8)) * 4.5);
+      this.callbacks.onAudioLevel(aiLevel, 'ai');
+    }
+
+    const now = this.playCtx.currentTime;
+    const isFreshStart = this.nextPlayTime < now + 0.015;
+    if (isFreshStart) {
+      // Gentle 16-sample fade-in on fresh burst / post-underrun so zero click/pop!
+      const fadeLen = Math.min(16, samples.length);
+      for (let i = 0; i < fadeLen; i++) samples[i] *= i / fadeLen;
+      this.lastUnderrunAt = nowPerf;
+    }
 
     const audioBuf = this.playCtx.createBuffer(1, samples.length, 24000);
     audioBuf.getChannelData(0).set(samples);
@@ -654,20 +678,21 @@ Rules:
     src.buffer = audioBuf;
     src.connect(this.playCtx.destination);
 
-    const now = this.playCtx.currentTime;
-    const startAt = Math.max(now + 0.01, this.nextPlayTime);
+    // 130ms smooth jitter pre-buffer whenever queue drains (fixes choppy/stuttering Wi-Fi audio!)
+    const startAt = isFreshStart ? now + 0.13 : this.nextPlayTime;
     src.start(startAt);
     this.nextPlayTime = startAt + audioBuf.duration;
 
-    // Tight 140ms speaker echo tail so normal voice starts immediately after ULTRON finishes!
-    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 140;
-    this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, performance.now() + remainingMs);
+    // 360ms echo tail prevents laptop speaker echo from triggering Gemini's self-barge-in mid-word!
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 360;
+    this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, nowPerf + remainingMs);
 
     this.playSources.push(src);
     src.onended = () => {
       this.playSources = this.playSources.filter((s) => s !== src);
       if (this.playSources.length === 0) this.callbacks.onAudioLevel(0, 'ai');
     };
+    void this.lastUnderrunAt;
   }
 
   private clearAudioQueue() {

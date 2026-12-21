@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.8.1",
-  "description": "ULTRON v6.8.1 — Guaranteed Desi Taane/Roasts via Per-Action Tool-Response Roast Cues + Higher Humor Temp",
+  "version": "6.8.2",
+  "description": "ULTRON v6.8.2 — Smooth 130ms Audio Jitter Buffer (Zero Stutter + Hardware Playback Rate + Throttled Meters) & Savage Gen-Z Desi Roast Persona",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {
