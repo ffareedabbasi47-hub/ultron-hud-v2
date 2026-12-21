@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.6.0",
-  "description": "ULTRON v6.6.0 — Bulk Email Mark Read/Unread & Trash Delete (All Pages) + Native 16kHz Studio Mic & Linear Whisper Gain",
+  "version": "6.6.1",
+  "description": "ULTRON v6.6.1 — Fixed Windows WASAPI Mic (Default Hardware Rate + Linear Whisper Gain) & Zero-EBUSY AutoUpdater Trampoline",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

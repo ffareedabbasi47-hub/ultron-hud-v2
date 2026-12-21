@@ -142,6 +142,26 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
 
       const destDir = path.join(os.tmpdir(), 'ultron-auto-update');
       const installerPath = path.join(destDir, String(exeAsset.name));
+      const expectedSize = Number(exeAsset.size || 0);
+
+      // Skip re-downloading if this exact installer is already completely downloaded on disk (prevents EBUSY!)
+      try {
+        if (fs.existsSync(installerPath) && expectedSize > 0 && fs.statSync(installerPath).size === expectedSize) {
+          logLine?.(`AutoUpdater: reusing cached ${installerPath}`);
+          return emit({
+            status: 'ready',
+            latestVersion: latestVer,
+            releaseUrl: String(data?.html_url || ''),
+            releaseNotes: String(data?.body || '').slice(0, 600),
+            installerPath,
+            percent: 100,
+            receivedMB: +(expectedSize / 1048576).toFixed(1),
+            totalMB: +(expectedSize / 1048576).toFixed(1),
+            message: `v${latestVer} ready — click Restart & Update!`,
+          });
+        }
+      } catch {}
+
       downloading = true;
       emit({
         status: 'downloading',
@@ -187,17 +207,20 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
       return { ok: false, error: 'Installer not found' };
     }
     try {
-      logLine?.(`AutoUpdater: launching silent update ${state.installerPath}`);
-      // Launch NSIS silently (/S) detached — NSIS replaces files in-place & auto-relaunches (runAfterFinish: true)!
-      const child = spawn(state.installerPath, ['/S', '--updated'], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
+      logLine?.(`AutoUpdater: launching clean trampoline update ${state.installerPath}`);
+      const safeInst = state.installerPath.replace(/'/g, "''");
+      const safeExe = process.execPath.replace(/'/g, "''");
+      // Wait for ULTRON.exe to FULLY exit before running NSIS /S, then relaunch automatically!
+      const psCmd = `Start-Sleep -Seconds 2; Start-Process -FilePath '${safeInst}' -ArgumentList '/S' -Wait; Start-Sleep -Milliseconds 600; if (Test-Path '${safeExe}') { Start-Process -FilePath '${safeExe}' }`;
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
+        { detached: true, stdio: 'ignore', windowsHide: true }
+      );
       child.unref();
       setTimeout(() => {
-        app.quit();
-      }, 450);
+        app.exit(0);
+      }, 200);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };

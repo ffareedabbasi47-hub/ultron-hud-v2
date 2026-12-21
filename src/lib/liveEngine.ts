@@ -229,12 +229,8 @@ export class GeminiLiveEngine {
         ...(params.micDeviceId ? { deviceId: { exact: params.micDeviceId } } : {}),
       };
       this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
-      // Request native 16kHz AudioContext so Chromium's C++ polyphase resampler delivers studio-clean speech!
-      try {
-        this.micCtx = new AudioContext({ sampleRate: 16000 });
-      } catch {
-        this.micCtx = new AudioContext();
-      }
+      // ALWAYS use default hardware AudioContext sample rate (e.g. 48kHz) — forcing 16kHz can return silent zeroes on Windows WASAPI!
+      this.micCtx = new AudioContext();
       await this.micCtx.resume();
     } catch (err) {
       this.cleanupMedia();
@@ -297,10 +293,10 @@ Rules:
             realtimeInputConfig: {
               automaticActivityDetection: {
                 disabled: false,
-                startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+                startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
                 endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                prefixPaddingMs: 300,
-                silenceDurationMs: 700,
+                prefixPaddingMs: 220,
+                silenceDurationMs: 650,
               },
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
@@ -473,7 +469,8 @@ Rules:
       if (this.micCtx?.state === 'suspended') this.micCtx.resume().catch(() => {});
 
       const raw = ev.inputBuffer.getChannelData(0);
-      const aiActive = performance.now() < this.aiSpeakingUntil;
+      // Mute ONLY while speaker buffers are actually playing (+ tiny 140ms tail) — never lock out user's voice!
+      const aiActive = this.playSources.length > 0 || performance.now() < this.aiSpeakingUntil;
 
       // Measure raw RMS & peak to compute distortion-free linear gain
       let rawSum = 0;
@@ -485,19 +482,16 @@ Rules:
       }
       const rawRms = Math.sqrt(rawSum / raw.length);
 
-      // Adaptive linear gain:
-      // - During pure room silence (rawRms < 0.0025): stay at 1.0x so fan/hiss is NOT blown up into fake words!
-      // - During soft/quiet speech (0.0025 <= rawRms < 0.09): gently boost linearly up to 3.5x (peak-capped at 0.85)!
-      // - During normal/loud speech: smoothly back off toward 1.0x (ZERO distortion!).
+      // Gentle linear whisper-safe gain (NO Math.tanh distortion, keeps silent room noise untouched)
       let targetGain = 1.0;
-      if (rawRms >= 0.0025 && rawRms < 0.09) {
-        targetGain = Math.min(3.5, 0.11 / rawRms);
+      if (rawRms >= 0.002 && rawRms < 0.09) {
+        targetGain = Math.min(3.5, 0.12 / rawRms);
       }
       if (peak > 0.001) {
-        targetGain = Math.min(targetGain, 0.85 / peak);
+        targetGain = Math.min(targetGain, 0.88 / peak);
       }
       targetGain = Math.max(1.0, targetGain);
-      smoothGain += (targetGain - smoothGain) * (targetGain < smoothGain ? 0.45 : 0.12);
+      smoothGain += (targetGain - smoothGain) * (targetGain < smoothGain ? 0.45 : 0.18);
 
       const { b64, bytes, rms } = encodePcm16Base64(raw, this.micCtx!.sampleRate, smoothGain, aiActive);
       const level = aiActive ? 0 : Math.min(1, rms * 8.0);
