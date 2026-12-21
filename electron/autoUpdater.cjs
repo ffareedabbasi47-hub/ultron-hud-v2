@@ -219,17 +219,19 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
       const ready = helper + '.' + process.pid + '.ready';
       fs.rmSync(ready, { force: true });
       fs.copyFileSync(path.join(__dirname, 'apply-update.ps1'), helper);
-      const child = spawn(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
-          '-File', helper, state.installerPath, process.execPath, state.latestVersion,
-          digest.slice(7), String(process.pid), ready],
-        { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+      const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const args = [helper, state.installerPath, process.execPath, state.latestVersion,
+        digest.slice(7), String(process.pid), ready].map(value => '"' + value + '"').join(' ');
+      const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+        'Start-Process -WindowStyle Hidden -FilePath $env:ULTRON_PS -ArgumentList $env:ULTRON_ARGS'],
+        { cwd: dir, stdio: 'ignore', windowsHide: true, env: { ...process.env, ULTRON_PS: powershell,
+          ULTRON_ARGS: '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + args } });
       let failure;
       child.once('error', err => { failure = err; });
       child.unref();
       for (let i = 0; i < 200; i++) {
         if (failure) throw failure;
-        if (child.exitCode !== null) throw new Error('Update helper failed. See updater.log');
+        if (child.exitCode !== null && child.exitCode !== 0) throw new Error('Update helper failed. See updater.log');
         if (fs.existsSync(ready)) {
           logLine?.('Updater verified installer, exiting for v' + state.latestVersion);
           setTimeout(() => app.exit(0), 250);

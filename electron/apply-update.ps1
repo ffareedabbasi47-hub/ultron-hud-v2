@@ -5,7 +5,11 @@ function Write-UpdateLog($Message) {
 }
 try {
   Write-UpdateLog "Preparing $Version for $Exe"
-  if ((Get-FileHash -LiteralPath $Setup -Algorithm SHA256).Hash -ne $Digest) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($Setup)
+  try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+  finally { $stream.Dispose(); $sha.Dispose() }
+  if ($hash -ne $Digest) {
     Remove-Item -LiteralPath $Setup
     throw 'Installer checksum mismatch. Download again.'
   }
