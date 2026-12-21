@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.5.1",
-  "description": "ULTRON v6.5.1 — Native 16kHz Studio Mic (Zero Fuzz Distortion), Adaptive Linear Whisper Gain & Anti-Hallucination Prompt",
+  "version": "6.6.0",
+  "description": "ULTRON v6.6.0 — Bulk Email Mark Read/Unread & Trash Delete (All Pages) + Native 16kHz Studio Mic & Linear Whisper Gain",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

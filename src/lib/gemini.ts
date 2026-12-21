@@ -177,12 +177,14 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'email_assistant',
-    description: 'Smart Gmail / Outlook inbox assistant (works with 1-click signed-in session): read_inbox (returns structured sender/subject/snippet/unread list so you can highlight IMPORTANT emails!), or mark_all_read (marks visible inbox emails as read!).',
+    description: 'Full Gmail / Outlook bulk email assistant (works with 1-click signed-in session): read_inbox (structured sender/subject/snippet/unread list to summarize important mails!), mark_all_read (marks ALL unread emails across pages as read!), mark_all_unread (marks visible inbox emails as unread!), delete_all_emails (moves ALL inbox emails to recoverable Trash!), delete_by_query (moves matching emails e.g. "category:promotions" or "from:swiggy" to Trash!).',
     parameters: {
       type: 'OBJECT',
       properties: {
-        action: { type: 'STRING', description: 'read_inbox | mark_all_read' },
+        action: { type: 'STRING', description: 'read_inbox | mark_all_read | mark_all_unread | delete_all_emails | delete_by_query' },
         provider: { type: 'STRING', description: 'gmail (default) | outlook' },
+        query: { type: 'STRING', description: 'Optional Gmail search query for delete_by_query (e.g. "category:promotions", "from:newsletter")' },
+        allPages: { type: 'BOOLEAN', description: 'Click Gmail Select-All-Conversations banner across pages (default true)' },
         limit: { type: 'NUMBER', description: 'Max emails to read (default 20)' },
       },
       required: ['action'],
@@ -614,7 +616,7 @@ Core Rules:
    - **Verify:** Important click (Send, Save, Delete, Submit, Toggle) ke baad \`read_page\` / \`ui_elements\` se confirm karo ki kaam sach me ho gaya!
    - **Videos:** Koi bhi video/song play bolne par seedha **\`play_video(query)\`** call kar (YouTube ka pehla real video auto-play hota hai!).
    - **WhatsApp:** Message bhejna ya chats padhna -> **\`whatsapp_action(send_message / read_chats)\`**.
-   - **Emails:** Inbox read / important emails batana / mark all read -> **\`email_assistant(read_inbox / mark_all_read)\`**.
+   - **Emails:** Inbox read / important emails batana / mark all read / mark all unread / delete all emails (Trash) / delete by query -> **\`email_assistant(read_inbox / mark_all_read / mark_all_unread / delete_all_emails / delete_by_query)\`**.
    - **Daily Updates:** "Mere liye koi update hai?" -> **\`daily_brief()\`** call kar aur important emails + unread WhatsApp ek concise Hinglish summary me bata!
    - **Close windows:** "All windows close kar" -> \`windows_setting(action: "close_all_windows")\` (ye ULTRON ke khole hue connected windows + external apps dono close karta hai!). Naam lekar bole to \`windows_setting(action: "app_close", value: "<name>")\`.
    - **Windows Settings:** Direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, etc.)!

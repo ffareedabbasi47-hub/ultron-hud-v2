@@ -1105,32 +1105,115 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
     case 'email_assistant': {
       const act = String(args.action || 'read_inbox').toLowerCase();
       const provider = String(args.provider || 'gmail').toLowerCase();
-      const url = provider === 'outlook' ? 'https://outlook.live.com/mail/0/' : 'https://mail.google.com/mail/u/0/#inbox';
-      sendPet({ mode: 'working', status: act === 'mark_all_read' ? 'Marking read…' : `Reading ${provider}…` }, true);
-      const win = getOrOpenConnectedWin(provider, !connectedWindows.has(provider) || act === 'read_inbox' ? url : '', provider.toUpperCase());
+      const query = String(args.query || '').trim();
+      const isUnreadSearch = act === 'mark_all_read';
+      const url = provider === 'outlook'
+        ? 'https://outlook.live.com/mail/0/'
+        : query
+        ? `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(query)}`
+        : isUnreadSearch
+        ? 'https://mail.google.com/mail/u/0/#search/is%3Aunread'
+        : 'https://mail.google.com/mail/u/0/#inbox';
+
+      const petLabel =
+        act === 'mark_all_read' ? 'Marking all read…'
+        : act === 'mark_all_unread' ? 'Marking unread…'
+        : act === 'delete_all_emails' || act === 'delete_by_query' ? 'Deleting emails…'
+        : `Reading ${provider}…`;
+      sendPet({ mode: 'working', status: petLabel }, true);
+
+      const needNav = !connectedWindows.has(provider) || act === 'read_inbox' || act === 'mark_all_read' || (act === 'delete_by_query' && Boolean(query)) || (act === 'delete_all_emails');
+      const win = getOrOpenConnectedWin(provider, needNav ? url : '', provider.toUpperCase());
       await new Promise((resolve) => {
         let done = false;
         const fin = () => { if (!done) { done = true; resolve(); } };
         win.webContents.once('did-finish-load', () => setTimeout(fin, 1800));
-        setTimeout(fin, 8000);
+        setTimeout(fin, 8500);
       });
 
-      if (act === 'mark_all_read') {
+      if (act === 'mark_all_read' || act === 'mark_all_unread' || act === 'delete_all_emails' || act === 'delete_by_query') {
+        const selectAllMatches = Boolean(args.allPages !== false && (act === 'mark_all_read' || act === 'delete_all_emails' || act === 'delete_by_query'));
         const res = await win.webContents.executeJavaScript(`(async () => {
           const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+          const act = ${JSON.stringify(act)};
+          const useAllPages = ${JSON.stringify(selectAllMatches)};
+
+          const clickReal = (el) => {
+            if (!el) return false;
+            try {
+              const r = el.getBoundingClientRect();
+              const opts = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+              ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(t => el.dispatchEvent(new MouseEvent(t, opts)));
+              return true;
+            } catch {
+              try { el.click(); return true; } catch { return false; }
+            }
+          };
+
           if (location.host.includes('mail.google.com')) {
-            const selAll = document.querySelector('div[aria-label="Select"] span[role="checkbox"], span[role="checkbox"][aria-label*="Select" i]');
-            if (selAll) { selAll.click(); await sleep(450); }
-            const markBtn = Array.from(document.querySelectorAll('div[role="button"], button')).find(b => /mark as read/i.test((b.getAttribute('aria-label') || b.innerText || '')));
-            if (markBtn) { markBtn.click(); return { ok: true, action: 'marked_visible_inbox_read', provider: 'gmail' }; }
-            return { ok: false, error: 'Mark as read button not found (make sure Gmail is signed in and has unread mails).' };
+            // Step 1: Click top Select-All checkbox
+            const selAll = document.querySelector('div[aria-label="Select"] span[role="checkbox"], span[role="checkbox"][aria-label*="Select" i], div[gh="tm"] span[role="checkbox"]');
+            if (!selAll) return { ok: false, error: 'Gmail Select-All checkbox not found (sign in or check if folder is empty).' };
+            clickReal(selAll);
+            await sleep(600);
+
+            // Step 2: If Gmail shows "Select all X conversations that match this search", click it for TRUE all-pages action!
+            if (useAllPages) {
+              const bannerSpan = Array.from(document.querySelectorAll('span[role="link"], span, a')).find(el =>
+                /select all .* (conversations|messages)/i.test((el.innerText || '').trim())
+              );
+              if (bannerSpan) {
+                clickReal(bannerSpan);
+                await sleep(450);
+              }
+            }
+
+            // Step 3: Click exact toolbar action button
+            const regex =
+              act === 'mark_all_read' ? /^mark as read$/i
+              : act === 'mark_all_unread' ? /^mark as unread$/i
+              : /^delete$/i;
+
+            const actionBtn = Array.from(document.querySelectorAll('div[role="button"], button')).find(b => {
+              const r = b.getBoundingClientRect();
+              if (r.width < 8 || r.height < 8) return false;
+              const lbl = (b.getAttribute('aria-label') || b.getAttribute('data-tooltip') || b.innerText || '').trim();
+              return regex.test(lbl);
+            });
+            if (!actionBtn) {
+              return { ok: false, error: 'Action button not found (' + act + ') — inbox may already be empty or already read.' };
+            }
+            clickReal(actionBtn);
+            await sleep(700);
+
+            // Step 4: Handle Gmail "Confirm bulk action" OK button if shown!
+            const okBtn = Array.from(document.querySelectorAll('button, div[role="button"]')).find(b =>
+              /^(ok|confirm)$/i.test((b.innerText || '').trim()) && b.closest('[role="alertdialog"], [role="dialog"]')
+            );
+            if (okBtn) { clickReal(okBtn); await sleep(600); }
+
+            return { ok: true, provider: 'gmail', action: act, allPages: useAllPages, note: act.startsWith('delete') ? 'Moved emails to Trash (recoverable for 30 days).' : 'Updated emails successfully.' };
           } else {
-            const markBtn = Array.from(document.querySelectorAll('button, [role="menuitem"]')).find(b => /mark all as read/i.test((b.getAttribute('aria-label') || b.innerText || '')));
-            if (markBtn) { markBtn.click(); return { ok: true, action: 'marked_all_read', provider: 'outlook' }; }
-            return { ok: false, error: 'Mark all as read button not found in Outlook Web.' };
+            // Outlook Web
+            const selAll = document.querySelector('button[aria-label*="Select all" i], div[aria-label*="Select all" i], [role="checkbox"][aria-label*="Select all" i]');
+            if (selAll) { clickReal(selAll); await sleep(550); }
+            const regex =
+              act === 'mark_all_read' ? /mark (all )?as read/i
+              : act === 'mark_all_unread' ? /mark (all )?as unread/i
+              : /delete|empty folder/i;
+            const actionBtn = Array.from(document.querySelectorAll('button, [role="menuitem"]')).find(b => {
+              const lbl = (b.getAttribute('aria-label') || b.innerText || '').trim();
+              return regex.test(lbl);
+            });
+            if (!actionBtn) return { ok: false, error: 'Outlook Web button not found (' + act + ').' };
+            clickReal(actionBtn);
+            await sleep(600);
+            const okBtn = Array.from(document.querySelectorAll('button')).find(b => /^(ok|delete|confirm|yes)$/i.test((b.innerText || '').trim()) && b.closest('[role="dialog"]'));
+            if (okBtn) { clickReal(okBtn); await sleep(500); }
+            return { ok: true, provider: 'outlook', action: act, note: act.startsWith('delete') ? 'Moved emails to Deleted Items.' : 'Updated emails successfully.' };
           }
         })()`);
-        sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'All marked read' : 'Mail err' }, true);
+        sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? (act.startsWith('delete') ? 'Moved to Trash' : act === 'mark_all_unread' ? 'Marked unread' : 'All marked read') : 'Mail err' }, true);
         return res;
       }
 
