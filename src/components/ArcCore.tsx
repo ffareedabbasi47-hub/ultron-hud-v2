@@ -64,10 +64,17 @@ export const ArcCore: React.FC<ArcCoreProps> = ({
     ctx.scale(dpr, dpr);
 
     let rafId = 0;
+    let lastDraw = -Infinity;
     let smoothAudio = 0;
     let startTime = performance.now();
 
     const render = (now: number) => {
+      const interval = stateRef.current === 'idle' ? 32 : 15.5;
+      if (document.hidden || document.documentElement.hasAttribute('data-hud-hidden') || now - lastDraw < interval) {
+        rafId = requestAnimationFrame(render);
+        return;
+      }
+      lastDraw = now;
       const t = (now - startTime) * 0.001;
       const st = stateRef.current;
       const pal = getPalette(themeRef.current);

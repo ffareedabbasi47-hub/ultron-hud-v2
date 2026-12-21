@@ -15,10 +15,8 @@ let savedBounds = null;
 let updater = null;
 let assistant = null;
 
-// Keep WebGL (OpenUltron Neural Orb + 3D Humanoid) working reliably on Windows
-app.commandLine.appendSwitch('ignore-gpu-blocklist');
-app.commandLine.appendSwitch('enable-unsafe-swiftshader');
-app.disableHardwareAcceleration();
+// Use Chromium's hardware path and respect the platform's GPU compatibility checks.
+
 
 function logLine(msg) {
   try {
@@ -145,7 +143,7 @@ function ensurePetWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   });
   petWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -177,6 +175,7 @@ let petActionText = '';
 let petActionMode = '';
 
 function sendPet(payload, fromTool = false) {
+  if (payload.visible === false && !petWindow) return;
   const win = ensurePetWindow();
   if (!win || win.isDestroyed()) return;
   if (payload.visible === false) {
@@ -282,7 +281,7 @@ function ensureTopBarWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   });
   topBarWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -300,6 +299,7 @@ function ensureTopBarWindow() {
 }
 
 function sendTopBar(payload) {
+  if (!payload.visible && !topBarWindow) return;
   const win = ensureTopBarWindow();
   if (!win || win.isDestroyed()) return;
   if (payload.visible) {
@@ -338,7 +338,7 @@ function ensureOverlayWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   });
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -357,6 +357,7 @@ function ensureOverlayWindow() {
 }
 
 function sendOverlay(data) {
+  if (!data.active && !overlayWindow) return;
   const win = ensureOverlayWindow();
   if (!win || win.isDestroyed()) return;
   if (data.active) win.showInactive();
@@ -421,10 +422,18 @@ function createWindow() {
       }, 650);
     }
   });
+  const hud = mainWindow;
+  const syncVisibility = () => {
+    if (!hud.isDestroyed()) hud.webContents.send('ultron:hud-hidden', hud.isMinimized() || !hud.isVisible());
+  };
+  for (const event of ['minimize', 'restore', 'show', 'hide']) hud.on(event, syncVisibility);
+  hud.webContents.on('did-finish-load', syncVisibility);
   mainWindow.on('unresponsive', () => logLine('WARN: mainWindow unresponsive'));
   mainWindow.on('responsive', () => logLine('INFO: mainWindow responsive again'));
 
   mainWindow.webContents.on('did-finish-load', () => {
+    const status = app.getGPUFeatureStatus();
+    logLine('Graphics compositing=' + status.gpu_compositing + ' WebGL=' + status.webgl);
     logLine(`did-finish-load TITLE=${mainWindow.getTitle()}`);
   });
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
@@ -681,7 +690,7 @@ ipcMain.handle('ultron:capture-screen', async (_e, opts) => {
     });
     if (shouldHide && mainWindow && !mainWindow.isDestroyed()) mainWindow.setOpacity(1);
     if (!sources.length) return null;
-    return sources[0].thumbnail.toDataURL('image/jpeg', 0.58);
+    return 'data:image/jpeg;base64,' + sources[0].thumbnail.toJPEG(62).toString('base64');
   } catch {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setOpacity(1);
     return null;

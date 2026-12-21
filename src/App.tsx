@@ -244,12 +244,17 @@ export default function App() {
   useEffect(() => {
     if (!window.ultronNative?.getTelemetry) return;
     let mounted = true;
+    let pending = false;
     const poll = async () => {
+      if (pending || document.hidden || document.documentElement.hasAttribute('data-hud-hidden')) return;
+      pending = true;
       try {
         const data = await window.ultronNative!.getTelemetry!();
         if (mounted && data) setTelemetry(data);
       } catch {
-        // ignore
+        // Keep the previous snapshot.
+      } finally {
+        pending = false;
       }
     };
     poll();

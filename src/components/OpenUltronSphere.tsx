@@ -39,10 +39,16 @@ export const OpenUltronSphere: React.FC<OpenUltronSphereProps> = ({
 
     const mesh = makeMesh(640, 200, 3, 92);
     let raf = 0;
+    let lastDraw = -Infinity;
     let lastFire = 0;
 
     const frame = (t: number) => {
       raf = requestAnimationFrame(frame);
+      const interval = propsRef.current.state === 'idle' ? 32 : 15.5;
+      if (document.hidden || document.documentElement.hasAttribute('data-hud-hidden') || t - lastDraw < interval) {
+        return;
+      }
+      lastDraw = t;
       const { state: st, theme: th, level: lv } = propsRef.current;
       const pal = getThemePalette(th);
       const activeLv =

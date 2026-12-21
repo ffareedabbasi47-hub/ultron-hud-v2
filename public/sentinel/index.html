@@ -1374,10 +1374,13 @@ function fit() {
 addEventListener('resize', fit);
 fit();
 
-let last = performance.now(), drawn = 0;
+let last = performance.now(), drawn = 0, hudHidden = false;
+window.addEventListener('message', e => {
+  if (e.source === parent && typeof e.data?.hudHidden === 'boolean') hudHidden = e.data.hudHidden;
+});
 function frame(now) {
   requestAnimationFrame(frame);
-  if (now - drawn < 15.5) return;                                  // 60 FPS is enough behind the Ultron window
+  if (hudHidden || document.hidden || now - drawn < (st.state === 'idle' ? 32 : 15.5)) return;
   drawn = now;
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   clock.t += dt; U.uTime.value = clock.t;

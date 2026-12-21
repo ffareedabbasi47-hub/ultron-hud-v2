@@ -65,6 +65,7 @@ export const OpenUltronOrb: React.FC<OpenUltronOrbProps> = ({
 
     const params = new OrbParams(0.28);
     let raf = 0;
+    let lastDraw = -Infinity;
     let last = performance.now();
     let t = 0;
     let lastOrbState: OrbState = 'idle';
@@ -72,6 +73,11 @@ export const OpenUltronOrb: React.FC<OpenUltronOrbProps> = ({
 
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
+      const interval = stateRef.current.state === 'idle' ? 32 : 15.5;
+      if (document.hidden || document.documentElement.hasAttribute('data-hud-hidden') || now - lastDraw < interval) {
+        return;
+      }
+      lastDraw = now;
       if (orb.contextLost) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
@@ -98,6 +104,7 @@ export const OpenUltronOrb: React.FC<OpenUltronOrbProps> = ({
           accent: pal.primaryHex,
         });
       } catch {
+        cancelAnimationFrame(raf);
         setFallback(true);
       }
     };

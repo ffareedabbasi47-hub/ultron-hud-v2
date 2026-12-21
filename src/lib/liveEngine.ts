@@ -652,24 +652,21 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
   private startScreenStreaming() {
     if (this.screenTimer !== null) return;
+    const socket = this.ws;
+    let capturing = false;
+    const available = () => socket && this.ws === socket && socket.readyState === WebSocket.OPEN &&
+      socket.bufferedAmount < 16384 && !this.paused && !this.executingTool && !this.extraPlaying &&
+      (!this.awaitingFirstAudio || performance.now() - this.lastUserSpeechAt > 8000) &&
+      performance.now() >= this.aiSpeakingUntil && performance.now() - this.lastUserSpeechAt >= 1200;
     const sendFrame = async () => {
-      // NEVER choke real-time audio WebSocket while user/AI is speaking or a tool is executing!
-      const busyAudio =
-        this.awaitingFirstAudio ||
-        performance.now() < this.aiSpeakingUntil ||
-        performance.now() - this.lastUserSpeechAt < 1200;
-      if (
-        this.paused ||
-        this.executingTool ||
-        busyAudio ||
-        !this.ws ||
-        this.ws.readyState !== WebSocket.OPEN ||
-        !window.ultronNative?.captureScreen
-      ) {
-        return;
-      }
-      const frame = await window.ultronNative.captureScreen({ hideSelf: false });
-      if (frame) this.sendImageDataUrl(frame);
+      if (capturing || !available() || !window.ultronNative?.captureScreen) return;
+      capturing = true;
+      try {
+        const frame = await window.ultronNative.captureScreen({ hideSelf: false });
+        if (frame && available()) this.sendImageDataUrl(frame);
+      } catch {
+        // Skip this frame on a transient capture failure.
+      } finally { capturing = false; }
     };
     this.screenTimer = window.setInterval(sendFrame, 5500);
   }

@@ -1,5 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Pause visual work independently of the always-on live audio connection.
+ipcRenderer.on('ultron:hud-hidden', (_event, hidden) => {
+  document.documentElement?.toggleAttribute('data-hud-hidden', hidden);
+  document.querySelectorAll('iframe[title="ULTRON 3D Holographic Humanoid"]').forEach(frame => {
+    frame.contentWindow?.postMessage({hudHidden: hidden}, '*');
+  });
+});
+
 contextBridge.exposeInMainWorld('ultronNative', {
   isDesktop: true,
   windowControl: (action) => ipcRenderer.invoke('ultron:window-control', action),

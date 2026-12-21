@@ -80,3 +80,31 @@ test('first scheduled response includes the playback lead and device estimates',
   assert.ok(Math.abs(engine.nextPlayTime-0.24)<0.00001);
 });
 
+test('screen sharing skips overlapping captures and never sends a stale frame during speech', async () => {
+  let tick, resolve, calls=0;
+  window.setInterval=fn=>{tick=fn;return 1};
+  window.ultronNative={captureScreen:()=>{calls++;return new Promise(r=>resolve=r)}};
+  WebSocket.OPEN=1;
+  const engine=new GeminiLiveEngine({});
+  const socket=engine.ws=new WebSocket();
+  socket.readyState=1;
+  socket.bufferedAmount=0;
+  engine.lastUserSpeechAt=-2000;
+  engine.startScreenStreaming();
+  const first=tick();
+  await tick();
+  assert.equal(calls,1);
+  engine.awaitingFirstAudio=true;
+  resolve('data:image/jpeg;base64,AAA=');
+  await first;
+  assert.equal(socket.sent.length,0);
+  engine.awaitingFirstAudio=false;
+  socket.bufferedAmount=60000;
+  await tick();
+  assert.equal(calls,1);
+  socket.bufferedAmount=0;
+  const next=tick();
+  resolve('data:image/jpeg;base64,AAA=');
+  await next;
+  assert.equal(socket.sent.length,1);
+});

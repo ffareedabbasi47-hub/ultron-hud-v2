@@ -186,7 +186,7 @@
   function draw(now = 0) {
     requestAnimationFrame(draw);
     // Cap Pet animation at ~30 FPS (butter smooth, 50% lower CPU!)
-    if (now - lastDraw < 32) return;
+    if (document.hidden || now - lastDraw < 32) return;
     lastDraw = now;
 
     const col = getActiveColor();

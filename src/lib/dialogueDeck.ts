@@ -48,25 +48,17 @@ export class DialogueDeck {
   }
 }
 
-// Only count consecutive playful turns. Repeating a real command is not teasing.
+// Count eligible casual replies, never tool calls or repeated instructions.
 export class BanterStreak {
   private count = 0;
-  private last = -Infinity;
-  private cooldown = 0;
-  reset() { this.count = 0; this.last = -Infinity; }
-  step(input: string, now = Date.now()) {
-    if (now - this.last > 90000) this.reset();
-    this.last = now;
-    if (this.cooldown > 0) { this.cooldown--; return false; }
-    const playful = /\b(bakwas|bakwaas|bakchodi|bakchod|saale|kamine|harami|chomu|pagal|nautanki|chutiya|chutiye|lol|lmao|hahaha|haha|chal be|hat be|hatt be|kuch bhi|aur suna|mazaak|masti)\b|बकवास|बकचो|साले|कमीने|हरामी|नौटंकी|पागल|हाहा|😂|🤣/iu;
-    const skip = /\b(mat|nahi|stop|bas|band|serious|help|hurt|sad|upset|breakup|ex|crush|relationship|dard|pareshan|open|close|delete|khol|bhej|likh|send|call|install|bana|code|file|alarm|message|translate|explain|sorry|video|music|app|window|chrome|chalana|chala|kar de|karo|study|padhai|galat suna|baja)\b|छोड़|दुख|ब्रेकअप|परेशान|मदद|बंद|मत |नहीं|खोल|भेज|लिख|दर्द|चला|वीडियो|खिड़की|बजा/iu;
-    if (input.length > 100 || skip.test(input) || !playful.test(input)) {
-      this.count = 0;
-      return false;
-    }
-    if (++this.count < 3) return false;
-    this.count = 0;
-    this.cooldown = 5;
+  private gap = this.nextGap();
+  private nextGap() { return 3 + Math.floor(Math.random() * 3); }
+  reset() { this.count = 0; this.gap = this.nextGap(); }
+  step(input: string) {
+    const skip = /\b(mat|stop|bas|band|serious|help|hurt|sad|upset|breakup|ex|crush|relationship|dard|pareshan|open|close|delete|khol|bhej|likh|send|call|install|bana|code|file|alarm|message|translate|explain|sorry|video|music|app|window|chrome|chalana|chala|kar de|karo|study|padhai|galat suna|baja)\b|छोड़|दुख|ब्रेकअप|परेशान|मदद|बंद|मत |नहीं|खोल|भेज|लिख|दर्द|चला|वीडियो|खिड़की|बजा/iu;
+    if (!input.trim() || input.length > 160 || skip.test(input)) return false;
+    if (++this.count < this.gap) return false;
+    this.reset();
     return true;
   }
 }
