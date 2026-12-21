@@ -30,37 +30,3 @@ export function parseVoiceControlAction(transcript: string): VoiceControlAction 
   if (/\b(act mode|auto mode)\b/.test(s)) return { type: 'mode', mode: 'act' };
   return null;
 }
-
-export function speakOutLoud(
-  text: string,
-  options?: { enabled?: boolean; onStart?: () => void; onEnd?: () => void }
-) {
-  if (options?.enabled === false || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    options?.onEnd?.();
-    return;
-  }
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.04;
-    utter.pitch = 0.88;
-    const voices = window.speechSynthesis.getVoices();
-    const preferred =
-      voices.find((v) => /google uk english male|daniel|alex|microsoft david|microsoft mark/i.test(v.name)) ||
-      voices.find((v) => v.lang.startsWith('en-GB')) ||
-      voices.find((v) => v.lang.startsWith('en'));
-    if (preferred) utter.voice = preferred;
-    utter.onstart = () => options?.onStart?.();
-    utter.onend = () => options?.onEnd?.();
-    utter.onerror = () => options?.onEnd?.();
-    window.speechSynthesis.speak(utter);
-  } catch {
-    options?.onEnd?.();
-  }
-}
-
-export function stopSpeaking() {
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-  }
-}

@@ -1,31 +1,67 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {buildSync} = require('esbuild');
-const [bundle] = buildSync({entryPoints:['src/lib/liveEngine.ts'],bundle:true,platform:'node',write:false}).outputFiles;
+const [bundle] = buildSync({stdin:{contents:"export * from './src/lib/liveEngine'; export * from './src/lib/onlineVoice';", resolveDir:process.cwd()},bundle:true,platform:'node',write:false}).outputFiles;
 const mod = {exports:{}};
 new Function('module','exports',bundle.text)(mod,mod.exports);
-test('live fallback waits for audio, runs once and cancels on stop', () => {
-  const spoken = [], transcript = [];
-  global.window = {setTimeout, clearTimeout, speechSynthesis: {
-    cancel(){}, getVoices(){return []}, speak(u){spoken.push(u)}
-  }};
-  global.SpeechSynthesisUtterance = class {constructor(text){this.text=text}};
-  const engine = new mod.exports.GeminiLiveEngine({
-    onState(){}, onAudioLevel(){}, onTranscript(_,text){transcript.push(text.trim())}
-  });
-  engine.ws = {};
-  engine.extraTurn = {input:'hello',answer:'Hello!'};
-  engine.playSources = [{}];
+const {GeminiLiveEngine, configureVoice, speakOutLoud, stopSpeaking, mainAudio} = mod.exports;
+const sockets = [];
+const sources = [];
+global.window = {setTimeout,clearTimeout};
+Object.defineProperty(window,'speechSynthesis',{get(){throw Error('Offline voice accessed')}});
+global.WebSocket = class {
+  constructor(){this.sent=[]; sockets.push(this);}
+  send(data){this.sent.push(JSON.parse(data))}
+  receive(data){this.onmessage({data:JSON.stringify(data)})}
+  close(){this.closed=true}
+};
+global.AudioContext = class {
+  currentTime = 0;
+  resume(){return Promise.resolve()}
+  close(){return Promise.resolve()}
+  createBuffer(){return {getChannelData(){return new Float32Array(1)},duration:0.1}}
+  createBufferSource(){const src={connect(){},start(){}};sources.push(src);return src;}
+};
+test('online-only readback waits for live audio, shares Charon and stops cleanly', () => {
+  configureVoice('mock','gemini-live-1');
+  const transcript=[];
+  const engine=new GeminiLiveEngine({onState(){},onAudioLevel(){},onTranscript(_,t){transcript.push(t)}});
+  engine.ws={};
+  engine.extraTurn={input:'hello',answer:'Hello!'};
+  engine.playSources=[{}];
   engine.playExtra();
-  assert.equal(spoken.length,0);
-  engine.playSources = [];
+  assert.equal(sockets.length,0);
+  engine.playSources=[];
   engine.playExtra();
   engine.playExtra();
-  assert.equal(spoken.length,1);
-  assert.equal(transcript[0], spoken[0].text);
-  engine.clearAudioQueue();
+  assert.equal(sockets.length,1);
+  const ws=sockets[0];
+  ws.onopen();
+  const setup=ws.sent[0].setup;
+  assert.deepEqual(setup.generationConfig,mainAudio);
+  assert.equal(mainAudio.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,'Charon');
+  assert.equal(setup.tools,undefined);
+  assert.match(setup.systemInstruction.parts[0].text,/whisper/);
+  ws.receive({setupComplete:{}});
+  assert.equal(transcript.length,0);
+  ws.receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAA='}}]},turnComplete:true}});
+  assert.equal(transcript.length,1);
+  assert.equal(JSON.parse(ws.sent[1].realtimeInput.text).passage,transcript[0].trim());
+  sources[0].onended();
   assert.equal(engine.extraTimer,undefined);
-  engine.extraTurn = {input:'hello',answer:'Haan be saale!'};
-  engine.playExtra();
-  assert.equal(spoken.length,1);
+  engine.readReminder('Meeting');
+  engine.clearAudioQueue();
+  assert.equal(sockets.at(-1).closed,true);
+  assert.equal(engine.extraTimer,undefined);
+});
+test('missing key and connection error never use Windows speech',()=>{
+  let errors=0,ends=0;
+  const options={onError:()=>errors++,onEnd:()=>ends++};
+  configureVoice('','');
+  speakOutLoud('hello',options);
+  configureVoice('mock','gemini-live-1');
+  speakOutLoud('hi',options);
+  sockets.at(-1).onerror();
+  stopSpeaking();
+  assert.deepEqual([errors,ends],[2,2]);
 });

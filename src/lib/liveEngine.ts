@@ -1,6 +1,6 @@
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
-import { speakOutLoud, stopSpeaking } from './voice';
+import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
 import { liveBanter, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
@@ -12,6 +12,7 @@ export interface MicDeviceInfo {
 
 export interface LiveEngineCallbacks {
   onState: (state: LiveConnectionState, detail?: string) => void;
+  onUtterance?: (text: string) => void;
   onTranscript: (role: 'user' | 'ultron', text: string) => void;
   onAudioLevel: (level: number, source: 'mic' | 'ai') => void;
   onMicTx?: (kbps: number) => void;
@@ -21,9 +22,6 @@ export interface LiveEngineCallbacks {
   onSleepRequested?: () => void;
   onError: (message: string) => void;
 }
-
-const LIVE_WS_BASE =
-  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 
 export async function listMicrophones(): Promise<MicDeviceInfo[]> {
   try {
@@ -84,20 +82,6 @@ function encodePcm16Base64(
   return { b64: btoa(binary), bytes: bytes.byteLength, rms: Math.sqrt(sumSq / outSamples.length) };
 }
 
-function base64ToFloat32Pcm24(base64: string): Float32Array {
-  const binary = atob(base64);
-  const len = Math.floor(binary.length / 2);
-  const out = new Float32Array(len);
-  for (let i = 0; i < len; i++) {
-    const lo = binary.charCodeAt(i * 2);
-    const hi = binary.charCodeAt(i * 2 + 1);
-    let val = (hi << 8) | lo;
-    if (val >= 0x8000) val -= 0x10000;
-    out[i] = val / 0x8000;
-  }
-  return out;
-}
-
 const VISUAL_TOOLS = new Set([
   'capture_screen',
   'highlight_on_screen',
@@ -137,8 +121,10 @@ export class GeminiLiveEngine {
   private micNode: ScriptProcessorNode | null = null;
   private micSink: GainNode | null = null;
   private playCtx: AudioContext | null = null;
+  private reminder?: string;
   private extraTurn?: { input: string; answer: string };
   private extraTimer?: number;
+  private extraPlaying = false;
   private typedInput = '';
   private playSources: AudioBufferSourceNode[] = [];
   private nextPlayTime = 0;
@@ -287,12 +273,7 @@ export class GeminiLiveEngine {
         JSON.stringify({
           setup: {
             model: modelName,
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } },
-              },
-            },
+            generationConfig: mainAudio,
             systemInstruction: {
               parts: [
                 {
@@ -300,6 +281,7 @@ export class GeminiLiveEngine {
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Sirf exact bole hue words samajh — hallucinate mat kar!
 ${dostStyle()}
+${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
 1. Natural Gen-Z desi **Hinglish**, live dost ki tarah baat kar. Gaalibaaz mode mein casual sawaal par 2-4 sentences, action par pehle result phir usi ka taana. Explanation maange toh dhang se samjha. "Ho gaya" pe mat ruk.
@@ -383,6 +365,7 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
             return;
           }
           if (sc.turnComplete) {
+            if (utterance) this.callbacks.onUtterance?.(utterance);
             const fallback = !usedTool && !this.paused && action && action !== 'sleep' && window.ultronNative?.pcExec;
             utterance = '';
             usedTool = false;
@@ -557,7 +540,7 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
 
       const raw = ev.inputBuffer.getChannelData(0);
       // Mute ONLY while speaker buffers are actually playing (+ 360ms tail) — never lock out user's voice!
-      const aiActive = this.extraTimer !== undefined || this.playSources.length > 0 || performance.now() < this.aiSpeakingUntil;
+      const aiActive = this.extraPlaying || this.playSources.length > 0 || performance.now() < this.aiSpeakingUntil;
 
       // Measure raw RMS & peak to compute distortion-free linear gain
       let rawSum = 0;
@@ -628,10 +611,7 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
     this.clearAudioQueue();
     this.ws.send(
       JSON.stringify({
-        clientContent: {
-          turns: [{ role: 'user', parts: [{ text: clean }] }],
-          turnComplete: true,
-        },
+        realtimeInput: { text: clean },
       })
     );
     this.typedInput = clean;
@@ -753,30 +733,47 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
     if (this.extraTimer === undefined) return;
     window.clearTimeout(this.extraTimer);
     this.extraTimer = undefined;
+    this.extraPlaying = false;
     stopSpeaking();
   }
 
+  readReminder(text: string) {
+    this.reminder = text;
+    this.playExtra();
+  }
+
   private playExtra() {
-    if (!this.extraTurn || this.playSources.length || this.paused || !this.ws) return;
-    const { input, answer } = this.extraTurn;
+    if (this.playSources.length || this.paused || !this.ws || this.extraTimer !== undefined) return;
+    const reminder = this.reminder;
+    const whisper = !reminder && wantsWhisper(this.extraTurn?.input ?? '');
+    const line = reminder ?? (this.extraTurn ? liveBanter(this.extraTurn.input, this.extraTurn.answer) : '');
+    this.reminder = undefined;
     this.extraTurn = undefined;
-    const line = liveBanter(input, answer);
     if (!line) return;
     const finish = () => {
       if (this.extraTimer !== timer) return;
       window.clearTimeout(timer);
       this.extraTimer = undefined;
+      this.extraPlaying = false;
       this.aiSpeakingUntil = performance.now() + 220;
+      if (this.reminder) queueMicrotask(() => this.playExtra());
       if (!this.paused && this.ws) this.callbacks.onState('listening', 'LISTENING');
     };
-    const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, Math.max(5000, line.length * 110));
+    const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, Math.max(22000, line.length * 180));
     this.extraTimer = timer;
-    this.callbacks.onTranscript('ultron', ' ' + line);
-    this.callbacks.onState('speaking', 'SPEAKING');
-    speakOutLoud(line, { onEnd: finish });
+    speakOutLoud(line, {
+      whisper,
+      onStart: () => {
+        this.extraPlaying = true;
+        if (!reminder) this.callbacks.onTranscript('ultron', ' ' + line);
+        this.callbacks.onState('speaking', 'SPEAKING');
+      },
+      onEnd: finish,
+    });
   }
 
   private clearAudioQueue() {
+    this.reminder = undefined;
     this.cancelExtra();
     this.typedInput = '';
     for (const s of this.playSources) {

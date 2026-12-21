@@ -24,7 +24,8 @@ import { GeminiLiveEngine } from './lib/liveEngine';
 import { loadGeminiKey, saveGeminiKey } from './lib/keyVault';
 import { getThemePalette } from './lib/themes';
 import { setSfxEnabled, sfx } from './lib/sfx';
-import { parseVoiceControlAction, speakOutLoud, stopSpeaking } from './lib/voice';
+import { parseVoiceControlAction } from './lib/voice';
+import { wantsWhisper, configureVoice, speakOutLoud, stopSpeaking } from './lib/onlineVoice';
 
 function nowStamp() {
   return new Date().toTimeString().slice(0, 8);
@@ -93,6 +94,11 @@ export default function App() {
   const [speaking, setSpeaking] = useState(false);
 
   const liveEngineRef = useRef<GeminiLiveEngine | null>(null);
+  const voiceModel = bidiModels[0]?.id || settings.liveModel || 'gemini-live-1';
+  useEffect(() => {
+    configureVoice(apiKey, voiceModel);
+    return () => stopSpeaking();
+  }, [apiKey, voiceModel]);
   const abortAgentRef = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -128,7 +134,9 @@ export default function App() {
             : alert.type === 'meeting'
             ? `Bhai, meeting ka time ho raha hai: ${alert.label}. Ready ho ja!`
             : `Yaad dila diya bhai — ${alert.label}.`;
-        speakOutLoud(spoken);
+        const live = liveEngineRef.current;
+        if (live?.isActive) live.readReminder(spoken);
+        else speakOutLoud(spoken);
       }
     });
   }, []);
@@ -139,7 +147,7 @@ export default function App() {
     const next = setBanterFromSpeech(text);
     setSettings(prev => prev.banterTone === next ? prev : { ...prev, banterTone: next });
   }, []);
-  const voiceBanterText = useRef('');
+
   const pushToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
@@ -289,14 +297,17 @@ export default function App() {
   );
 
   const speak = useCallback(
-    (text: string) => {
+    (text: string, input = '') => {
+      if (liveEngineRef.current?.isActive) return;
       speakOutLoud(text, {
         enabled: settings.voiceReplyTts,
+        whisper: wantsWhisper(input),
+        onError: () => pushToast('Gemini voice unavailable. Text reply only.'),
         onStart: () => setSpeaking(true),
         onEnd: () => setSpeaking(false),
       });
     },
-    [settings.voiceReplyTts]
+    [settings.voiceReplyTts, pushToast]
   );
 
   const handleCaptureFrame = useCallback(async () => {
@@ -393,7 +404,7 @@ export default function App() {
 
     stopSpeaking();
     sfx.listenStart();
-    const chosenLiveModel = bidiModels[0]?.id || settings.liveModel || 'gemini-live-1';
+    const chosenLiveModel = voiceModel;
 
     const engine = new GeminiLiveEngine({
       onState: (st, detail) => {
@@ -421,9 +432,8 @@ export default function App() {
           setCoreState(st === 'error' ? 'approval' : 'idle');
         }
       },
+      onUtterance: syncTone,
       onTranscript: (role, text) => {
-        voiceBanterText.current = role === 'user' ? (voiceBanterText.current + text).slice(-80) : '';
-        if (role === 'user') syncTone(voiceBanterText.current);
         if (!text.trim()) return;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
@@ -654,7 +664,7 @@ export default function App() {
         }
         setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'ultron', text: displayReply, timestamp: nowStamp(), mode }]);
         sfx.stepDone();
-        speak(displayReply);
+        speak(displayReply, prompt);
       } catch (err) {
         setMessages((prev) => [
           ...prev,
@@ -835,7 +845,6 @@ export default function App() {
                 onUpdateSettings={(partial) => {
                   if (partial.banterTone) {
                     setTone(partial.banterTone);
-                    voiceBanterText.current = '';
                     const live = liveEngineRef.current;
                     if (live?.isActive) live.sendText(partial.banterTone === 'mixed'
                       ? 'Gaalibaaz on. Ab khud se gaali, taane, jokes aur kabhi fictional crush jokes mix kar.'

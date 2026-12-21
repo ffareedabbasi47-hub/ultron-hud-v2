@@ -30,18 +30,18 @@ let lastToast = -Infinity;
 const positions = new Map<string, number>();
 
 export function setBanterFromSpeech(text: string) {
-  const words = text.toLowerCase().replace(/[.,!।\s]/gu, '');
-  if (/(gaalibaaz|galibaaz|गालीबाज|गालीबाज़)(mode|मोड)?(on|ऑन|chalu|चालू)$/.test(words)) setTone('mixed');
-  else if (/(gaalibaaz|galibaaz|गालीबाज|गालीबाज़)(mode|मोड)?(off|band|बंद)$/.test(words)) setTone('off');
-  else if (/(ma[sz]aa?k|roast|gaali|gali|मज़ाक|मजाक|गाली)(band|बंद|off|matkar|matde|मतदे)$|serioushoja$/.test(words)) setTone('off');
-  else if (/(gaali|gali|गाली)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) setTone('gaali');
-  else if (/(ma[sz]aa?k|roast|मजाक|मज़ाक|रोस्ट)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) setTone('roast');
+  const words = text.toLowerCase().replace(/[.,!।\s]/gu, '').replace(/^(ultron|bhai|please|भाई|अल्ट्रॉन)+/, '');
+  if (/^(gaalibaaz|galibaaz|गालीबाज|गालीबाज़)(mode|मोड)?(on|ऑन|chalu|चालू)$/.test(words)) setTone('mixed');
+  else if (/^(gaalibaaz|galibaaz|गालीबाज|गालीबाज़)(mode|मोड)?(off|band|बंद)$/.test(words)) setTone('off');
+  else if (/^(ma[sz]aa?k|roast|gaali|gali|मज़ाक|मजाक|गाली)(band|बंद|off|matkar|matde|मतदे)$/.test(words)) setTone('off');
+  else if (/^(gaali|gali|गाली)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) setTone('gaali');
+  else if (/^(ma[sz]aa?k|roast|मजाक|मज़ाक|रोस्ट)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) setTone('roast');
   return tone;
 }
 
 export function dostStyle() {
   const style = tone === 'mixed'
-    ? 'Gaalibaaz ON. Har casual turn pe pehle hi lafzon mein tu-tera aur ek seedhi gaali naturally ghusa. Hello pe "Haan be saale, bol", jaldi pe "Ruk be bakchod, kar raha hoon", kaam khatam pe "Le kamine, ho gaya". Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Bina pooche desi gaali, kaam ka taana, Gen-Z joke aur kabhi kabhi fictional crush ya breakup joke khud badal badal ke bol. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Pehle asli jawab de, phir uski exact baat ki ek detail pakad, usi se mazaak bana. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Sirf gaali bol ke baat khatam mat kar. Ek hi punchline do baar mat bol. Agar woh chhota jawab maange toh uski maan. Misal: ' + mixedLine('general')
+    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual turn pe pehle hi lafzon mein tu-tera aur ek seedhi gaali naturally ghusa. Hello pe "Haan be saale, bol", jaldi pe "Ruk be bakchod, kar raha hoon", kaam khatam pe "Le kamine, ho gaya". Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Bina pooche desi gaali, kaam ka taana, Gen-Z joke aur kabhi kabhi fictional crush ya breakup joke khud badal badal ke bol. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Pehle asli jawab de, phir uski exact baat ki ek detail pakad, usi se mazaak bana. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Sirf gaali bol ke baat khatam mat kar. Ek hi punchline do baar mat bol. Agar woh chhota jawab maange toh uski maan. Misal: ' + mixedLine('general')
     : tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
     : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Misal: "Haan be saale, bol." "Abe bakchod, kar raha hoon." "Le kamine, file khul gayi." "Oye harami, ruk zara." "Kya chutiyaap hai ye?" Ek hi gaali baar baar mat bol.';

@@ -196,6 +196,15 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
             onChange={on => onUpdateSettings({banterTone: on ? 'mixed' : 'off'})} />
         </div>
 
+        <div className="glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-white">Gemini voice · Charon</p>
+            <p className="text-xs text-slate-300">Send chat replies and reminder text to Gemini for online read-aloud. Live calls use the same voice.</p>
+          </div>
+          <ToggleSwitch label="Online read-aloud" checked={settings.voiceReplyTts}
+            onChange={voiceReplyTts => onUpdateSettings({ voiceReplyTts })} />
+        </div>
+
         {/* Status Bar */}
         <div className="glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">

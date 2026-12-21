@@ -88,3 +88,10 @@ test('live roaster expands short answers, respects brief requests and leaves ful
   setTone('off');
   assert.equal(liveBanter('bore ho raha hu', 'OK'), '');
 });
+test('ordinary annoyance does not change Gaalibaaz settings', () => {
+  setTone('mixed');
+  assert.equal(setBanterFromSpeech('main naraz hoon'), 'mixed');
+  assert.equal(setBanterFromSpeech('serious ho ja'), 'mixed');
+  assert.equal(setBanterFromSpeech('usne bola mazaak band'), 'mixed');
+  assert.equal(setBanterFromSpeech('gaalibaaz off'), 'off');
+});
