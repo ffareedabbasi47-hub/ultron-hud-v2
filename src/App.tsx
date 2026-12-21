@@ -1,4 +1,4 @@
-import { requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
+import { setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type {
@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS: GeminiSettings = {
   handsFreeVoice: true,
   voiceReplyTts: true,
   autoSkydive: true,
+  banterTone: 'mixed',
   petEnabled: true,
   soundEffects: true,
   theme: 'ultron', // Exact OpenUltron native red
@@ -133,6 +134,11 @@ export default function App() {
   }, []);
   const recentChat = useRef<Array<{ prompt: string; reply: string }>>([]);
   useEffect(() => { recentChat.current = []; }, [apiKey, mode]);
+  useEffect(() => { setTone(settings.banterTone); }, [settings.banterTone]);
+  const syncTone = useCallback((text: string) => {
+    const next = setBanterFromSpeech(text);
+    setSettings(prev => prev.banterTone === next ? prev : { ...prev, banterTone: next });
+  }, []);
   const voiceBanterText = useRef('');
   const pushToast = useCallback((msg: string) => {
     setToast(msg);
@@ -417,7 +423,7 @@ export default function App() {
       },
       onTranscript: (role, text) => {
         voiceBanterText.current = role === 'user' ? (voiceBanterText.current + text).slice(-80) : '';
-        if (role === 'user') setBanterFromSpeech(voiceBanterText.current);
+        if (role === 'user') syncTone(voiceBanterText.current);
         if (!text.trim()) return;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
@@ -564,7 +570,7 @@ export default function App() {
         return;
       }
 
-      setBanterFromSpeech(prompt);
+      syncTone(prompt);
       if (liveEngineRef.current?.isActive) {
         liveEngineRef.current.sendText(prompt);
         return;
@@ -825,7 +831,17 @@ export default function App() {
                 settings={settings}
                 onSaveKey={handleSaveKey}
                 onTestConnection={handleTestConnection}
-                onUpdateSettings={(partial) => setSettings((s) => ({ ...s, ...partial }))}
+                onUpdateSettings={(partial) => {
+                  if (partial.banterTone) {
+                    setTone(partial.banterTone);
+                    voiceBanterText.current = '';
+                    const live = liveEngineRef.current;
+                    if (live?.isActive) live.sendText(partial.banterTone === 'mixed'
+                      ? 'Gaalibaaz on. Ab khud se gaali, taane, jokes aur kabhi fictional crush jokes mix kar.'
+                      : 'Gaalibaaz off. Ab gaali, jokes aur taane band.');
+                  }
+                  setSettings(s => ({ ...s, ...partial }));
+                }}
                 onSaveAndRelaunch={() => {
                   sfx.approve();
                   setActiveView('command');

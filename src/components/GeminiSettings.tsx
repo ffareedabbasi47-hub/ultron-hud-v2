@@ -183,6 +183,19 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
         ) : (
         <>
 
+        <div className="glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Sparkles className="w-5 h-5 shrink-0 text-[rgb(var(--ultron-accent-rgb))]" />
+            <div>
+              <p className="text-sm font-semibold text-white">Gaalibaaz</p>
+              <p className="text-xs text-slate-300">Auto-mix gaaliyaan, desi taane, jokes &amp; fictional crush jokes in chat and live voice.</p>
+              <p className="text-xs text-slate-400">Current style · {{mixed: 'Full mix', off: 'Plain', roast: 'Roast only', gaali: 'Gaali only'}[settings.banterTone]}</p>
+            </div>
+          </div>
+          <ToggleSwitch label="Gaalibaaz" checked={settings.banterTone === 'mixed'}
+            onChange={on => onUpdateSettings({banterTone: on ? 'mixed' : 'off'})} />
+        </div>
+
         {/* Status Bar */}
         <div className="glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">

@@ -47,3 +47,17 @@ test('direct gaali requests rotate separately from roasts and obey off', () => {
   assert.equal(requestedRoast('gaali de'), undefined);
   assert.equal(taskTaunt('open_app', {}, 50000), undefined);
 });
+import {dostStyle, setTone} from '../src/lib/roast.ts';
+test('Gaalibaaz automatically mixes all banks and switches back to plain', () => {
+  setTone('off');
+  assert.equal(setBanterFromSpeech('gaalibaaz on'), 'mixed');
+  const lines = Array.from({length:8}, (_,i) => taskTaunt('open_app', {}, 60000 + i*6000));
+  assert.equal(lines.filter(line => crushJokes.includes(line)).length, 1);
+  assert.equal(lines.filter(line => bank.open_app.includes(line)).length, 4);
+  assert.equal(lines.filter(line => line.endsWith('!')).length >= 3, true);
+  assert.match(dostStyle(), /Gaalibaaz ON/);
+  assert.equal(setBanterFromSpeech('Gaalibaaz off'), 'off');
+  assert.equal(taskTaunt('open_app', {}, 200000), undefined);
+  assert.deepEqual(attachRoastCue('open_app', {}, {ok:true}), {ok:true});
+  assert.equal(setBanterFromSpeech('गालीबाज ऑन'), 'mixed');
+});

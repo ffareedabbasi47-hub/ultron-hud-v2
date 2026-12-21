@@ -6,8 +6,19 @@ const aliases: Record<string,string> = {
   list_files: 'search', ui_elements: 'search', close_window: 'close_active_window',
   close_all_windows: 'go_home', home_close_all: 'go_home', video_stop: 'close_video',
 };
-type Tone = 'gaali' | 'roast' | 'off';
-let tone: Tone = 'gaali';
+export type Tone = 'mixed' | 'gaali' | 'roast' | 'off';
+let tone: Tone = 'mixed';
+let mixIndex = 0;
+export function setTone(next: Tone) {
+  if (next !== tone) { lastToast = -Infinity; mixIndex = 0; }
+  tone = next;
+}
+function mixedLine(key: string) {
+  const n = mixIndex++ % 8;
+  if (n === 4) return rotate('crush', crushJokes);
+  if (n === 0 || n === 3 || n === 6) return rotate('reactions', reactions);
+  return rotate(key, bank[key]);
+}
 const addresses = ['Abe saale', 'Oye bakchod', 'Abe kamine', 'Oye harami', 'Abe chutiye',
   'Saale', 'Oye nalayak', 'Abe gadhe', 'Oye saale', 'Abe bakchod', 'Kamine', 'Abe harami',
   'Oye chutiye', 'Abe dhakkan', 'Abe oye kamine', 'Oye gadhe', 'Abe saale Fardeen'];
@@ -20,18 +31,23 @@ const positions = new Map<string, number>();
 
 export function setBanterFromSpeech(text: string) {
   const words = text.toLowerCase().replace(/[.,!।\s]/gu, '');
-  if (/(ma[sz]aa?k|roast|gaali|gali|मज़ाक|मजाक|गाली)(band|बंद|off|matkar|matde|मतदे)$|serioushoja$/.test(words)) tone = 'off';
-  else if (/(gaali|gali|गाली)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) tone = 'gaali';
-  else if (/(ma[sz]aa?k|roast|मजाक|मज़ाक|रोस्ट)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) tone = 'roast';
+  if (/(gaalibaaz|galibaaz|गालीबाज|गालीबाज़)(mode|मोड)?(on|ऑन|chalu|चालू)$/.test(words)) setTone('mixed');
+  else if (/(gaalibaaz|galibaaz|गालीबाज|गालीबाज़)(mode|मोड)?(off|band|बंद)$/.test(words)) setTone('off');
+  else if (/(ma[sz]aa?k|roast|gaali|gali|मज़ाक|मजाक|गाली)(band|बंद|off|matkar|matde|मतदे)$|serioushoja$/.test(words)) setTone('off');
+  else if (/(gaali|gali|गाली)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) setTone('gaali');
+  else if (/(ma[sz]aa?k|roast|मजाक|मज़ाक|रोस्ट)(mode|मोड)?(on|ऑन|chalu|चालू|shuru)$/.test(words)) setTone('roast');
+  return tone;
 }
 
 export function dostStyle() {
-  const style = tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
+  const style = tone === 'mixed'
+    ? 'Gaalibaaz ON. Bina pooche desi gaali, kaam ka taana, Gen-Z joke aur kabhi kabhi fictional crush ya breakup joke khud badal badal ke bol. Har baar sirf ek chhoti line. Misal: ' + mixedLine('general')
+    : tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
     : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Misal: "Haan be saale, bol." "Abe bakchod, kar raha hoon." "Le kamine, file khul gayi." "Oye harami, ruk zara." "Kya chutiyaap hai ye?" Ek hi gaali baar baar mat bol.';
   return `Fardeen ka desi Gen-Z dost ban. ${style}
-Gaali on se seedhi gaali, roast on se purane taane, mazaak band ya gaali band se dono off. User ki latest choice maan. Explicit roast request pe hi alag joke bol. Serious kaam mein bhi casual reh. Emergency ya personal distress mein bina gaali ke madad kar. Pehle tool chala, phir asli result bata. Sleep pe bina bole turant tool chala.
-Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jod. Act mode mein seedha kaam kar. Guide mode mein seedhe steps de. Jo pehle bata chuka hai use dobara mat pooch. Purani chat sirf context hai, purane actions mat dohra. Agar zaroori detail sach mein missing hai toh ek hi chhote sawaal mein pooch. Bina clear permission message send, delete ya overwrite mat kar. Crush ya breakup ka taana sirf user ke explicitly maangne pe, aur kalpanik. Asli relationship ya rejection assume mat kar. Kisi aur ke message, documents, ya code mein ye style mat daal. `;
+Gaali on se seedhi gaali, roast on se purane taane, mazaak band ya gaali band se dono off. User ki latest choice maan. Gaalibaaz on matlab mix, Gaalibaaz off matlab seedhi baat. Serious kaam mein bhi casual reh. Emergency ya personal distress mein bina gaali ke madad kar. Pehle tool chala, phir asli result bata. Sleep pe bina bole turant tool chala.
+Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jod. Act mode mein seedha kaam kar. Guide mode mein seedhe steps de. Jo pehle bata chuka hai use dobara mat pooch. Purani chat sirf context hai, purane actions mat dohra. Agar zaroori detail sach mein missing hai toh ek hi chhote sawaal mein pooch. Bina clear permission message send, delete ya overwrite mat kar. Gaalibaaz mode ke bahar crush joke sirf maangne pe. Asli relationship ya rejection assume mat kar. Kisi aur ke message, documents, ya code mein ye style mat daal. `;
 }
 
 
@@ -63,12 +79,16 @@ export function taskTaunt(tool: string, args: Record<string, unknown>, now = Dat
   const key = category(tool, args);
   if (tone === 'off' || key === 'general' || now - lastToast < 5000) return;
   lastToast = now;
+  if (tone === 'mixed') return mixedLine(key);
   if (tone === 'gaali') return rotate('addresses', addresses) + ', dekh raha hoon.';
   return rotate(key, bank[key]);
 }
 
 export function attachRoastCue(tool: string, args: Record<string, unknown>, result: Record<string, unknown>) {
   if (tone === 'off' || tool === 'sleep_ultron') return result;
+  if (tone === 'mixed' && result.ok !== false && !result.error) {
+    return { ...result, _mandatory_reply_style: 'Asli result ke saath sirf Fardeen se bol, file ya message mein nahi: ' + mixedLine(category(tool, args)) };
+  }
   if (tone === 'gaali') {
     const status = result.ok === false || result.error ? 'Failure sach bata.' : 'Asli result bata.';
     return { ...result, _mandatory_reply_style: status + ' Sirf apne jawab mein "' + rotate('addresses', addresses) + '" bol. Koi joke ya follow-up nahi. File ya message mein gaali mat likh.' };

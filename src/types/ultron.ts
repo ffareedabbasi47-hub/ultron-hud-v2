@@ -93,6 +93,7 @@ export interface GeminiSettings {
   handsFreeVoice: boolean;
   voiceReplyTts: boolean;
   autoSkydive: boolean;
+  banterTone: import('../lib/roast').Tone;
   petEnabled: boolean;
   soundEffects: boolean;
   theme: ThemePreset;
