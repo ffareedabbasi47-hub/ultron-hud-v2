@@ -5,6 +5,7 @@ const pc = require('./pcControl.cjs');
 const { officeOutlook, officeEditWord, officeEditExcel, officeEditPpt } = require('./officeSkills.cjs');
 const { testConnector, execConnector } = require('./connectors.cjs');
 const { createAutoUpdater } = require('./autoUpdater.cjs');
+const { createAssistantCore } = require('./assistantCore.cjs');
 
 let mainWindow = null;
 let overlayWindow = null;
@@ -12,6 +13,7 @@ let topBarWindow = null;
 let petWindow = null;
 let savedBounds = null;
 let updater = null;
+let assistant = null;
 
 // Keep WebGL (OpenUltron Neural Orb + 3D Humanoid) working reliably on Windows
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
@@ -1272,8 +1274,27 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
     }
     case 'manage_file': {
       sendPet({ mode: 'working', status: `File: ${args.action || ''}` }, true);
-      const res = pc.manageFile(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'File ok' : 'File err' }, true);
+      const res = await pc.manageFile(args);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? (args.action === 'organize' ? `Sorted ${res.movedCount}` : args.action === 'search' ? `Found ${res.count}` : 'File ok') : 'File err' }, true);
+      return res;
+    }
+    case 'alarm_reminder': {
+      sendPet({ mode: 'working', status: args.action === 'list' ? 'Reminders…' : 'Setting alarm…' }, true);
+      const res = assistant ? assistant.handleAlarmReminder(args) : { ok: false, error: 'Assistant core not ready' };
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? (args.action === 'list' ? `${res.count} active` : 'Alarm set!') : 'Alarm err' }, true);
+      return res;
+    }
+    case 'schedule_meeting': {
+      sendPet({ mode: 'working', status: 'Scheduling…' }, true);
+      yieldMainWindow();
+      const res = assistant ? await assistant.scheduleMeeting(args) : { ok: false, error: 'Assistant core not ready' };
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Meeting set!' : 'Meet err' }, true);
+      return res;
+    }
+    case 'get_weather_location': {
+      sendPet({ mode: 'working', status: 'Weather…' }, true);
+      const res = assistant ? await assistant.getWeatherAndLocation(args || {}) : { ok: false, error: 'Assistant core not ready' };
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok && res.weather ? `${res.weather.tempC}°C ${res.location.city.slice(0, 8)}` : 'Loc ready' }, true);
       return res;
     }
     case 'ui_elements': {
@@ -1355,12 +1376,29 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
 ipcMain.handle('ultron:update-check', () => updater ? updater.checkAndAutoDownload(true) : null);
 ipcMain.handle('ultron:update-install', () => updater ? updater.installNow() : { ok: false, error: 'Updater unavailable' });
 ipcMain.handle('ultron:get-version', () => app.getVersion());
+ipcMain.handle('ultron:get-live-context', async (_e, opts) => {
+  if (!assistant) return { ok: false, summary: new Date().toString() };
+  return assistant.getWeatherAndLocation(opts || {});
+});
 
 app.whenReady().then(() => {
   logLine(`App ready v${app.getVersion()} electron=${process.versions.electron}`);
   createWindow();
   registerShortcuts();
   updater = createAutoUpdater({ app, getMainWindow: () => mainWindow, logLine });
+  assistant = createAssistantCore({
+    app,
+    logLine,
+    onAlert: (alert) => {
+      sendPet({ mode: 'speaking', status: String(alert.label || 'Reminder!').slice(0, 14) }, true);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('ultron:reminder-fire', alert);
+      }
+    },
+  });
+  assistant.startScheduler();
+  // Warm up location + weather cache in background right on boot!
+  setTimeout(() => assistant?.getWeatherAndLocation({}).catch(() => {}), 1800);
   // Auto-check GitHub Releases 5s after launch & every 2 hours (auto-downloads silently!)
   setTimeout(() => updater?.checkAndAutoDownload(false), 5000);
   setInterval(() => updater?.checkAndAutoDownload(false), 2 * 60 * 60 * 1000);
@@ -1371,6 +1409,7 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  try { assistant?.stopScheduler(); } catch {}
   try { pc.disposeWorker(); } catch {}
 });
 

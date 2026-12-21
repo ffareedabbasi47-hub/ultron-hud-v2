@@ -38,6 +38,12 @@ contextBridge.exposeInMainWorld('ultronNative', {
   captureScreen: (opts) => ipcRenderer.invoke('ultron:capture-screen', opts),
   getDisplaySize: () => ipcRenderer.invoke('ultron:get-display-size'),
   getTelemetry: () => ipcRenderer.invoke('ultron:get-telemetry'),
+  getLiveContext: (opts) => ipcRenderer.invoke('ultron:get-live-context', opts),
+  onReminderAlert: (callback) => {
+    const handler = (_event, alert) => callback(alert);
+    ipcRenderer.on('ultron:reminder-fire', handler);
+    return () => ipcRenderer.removeListener('ultron:reminder-fire', handler);
+  },
   pcExec: (tool, args) => ipcRenderer.invoke('ultron:pc-exec', { tool, args }),
   onHotkey: (callback) => {
     const handler = (_event, kind) => callback(kind);

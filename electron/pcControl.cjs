@@ -68,16 +68,19 @@ function initWorker() {
     pending.clear();
   });
 
-  // Pre-compile ALL Win32 + UI Automation assemblies ONCE at startup!
-  // Makes clicks, button scanning, focus & settings ~20x faster (~30-80ms instead of 1.5-2.5s)!
+// Pre-compile ALL Win32 + UI Automation + Core Audio COM assemblies ONCE at startup!
+  // Makes clicks, button scanning, exact volume, focus & settings ~20x faster (~30-80ms)!
   const bootstrap = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName Microsoft.VisualBasic
 Add-Type -TypeDefinition @"
 using System;
+using System.Text;
 using System.Runtime.InteropServices;
 public class UInput {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
@@ -85,6 +88,65 @@ public class UInput {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+  public static IntPtr GetTopNonUltronWindow() {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, lp) => {
+      if (!IsWindowVisible(hWnd)) return true;
+      int len = GetWindowTextLength(hWnd);
+      if (len <= 0) return true;
+      StringBuilder sb = new StringBuilder(len + 1);
+      GetWindowText(hWnd, sb, sb.Capacity);
+      string title = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(title)) return true;
+      if (title == "Program Manager" || title.StartsWith("ULTRON")) return true;
+      uint pid; GetWindowThreadProcessId(hWnd, out pid);
+      try {
+        var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+        string pn = (proc.ProcessName ?? "").ToLowerInvariant();
+        if (pn == "ultron" || pn == "textinputhost" || pn == "shellexperiencehost" || pn == "searchhost") return true;
+      } catch { return true; }
+      found = hWnd;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+  int f(); int g(); int h(); int i();
+  int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+  int j();
+  int GetMasterVolumeLevelScalar(out float pfLevel);
+  int k(); int l(); int m(); int n();
+  int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
+  int GetMute(out bool pbMute);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { int Activate(ref Guid id, int clsCtx, int activationParams, out IAudioEndpointVolume aev); }
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int f(); int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint); }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorComObject {}
+public class UAudio {
+  static IAudioEndpointVolume Vol() {
+    var enumerator = new MMDeviceEnumeratorComObject() as IMMDeviceEnumerator;
+    IMMDevice dev;
+    Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out dev));
+    Guid iid = typeof(IAudioEndpointVolume).GUID;
+    IAudioEndpointVolume epv;
+    Marshal.ThrowExceptionForHR(dev.Activate(ref iid, 23, 0, out epv));
+    return epv;
+  }
+  public static int GetVolume() { float v; Vol().GetMasterVolumeLevelScalar(out v); return (int)Math.Round(v * 100); }
+  public static void SetVolume(int pct) { float v = Math.Max(0, Math.Min(100, pct)) / 100f; Vol().SetMasterVolumeLevelScalar(v, Guid.Empty); }
+  public static bool GetMute() { bool m; Vol().GetMute(out m); return m; }
+  public static void SetMute(bool m) { Vol().SetMute(m, Guid.Empty); }
 }
 "@ -ErrorAction SilentlyContinue
 [UInput]::SetProcessDPIAware() | Out-Null
@@ -195,22 +257,138 @@ async function focusWindow(name) {
   return r.ok ? { ok: true, window: r.value } : { ok: false, error: r.error || `Window not found: ${name}` };
 }
 
-function manageFile({ action, targetPath, destPath }) {
+function resolveSmartPath(rawPath, defaultBase = 'Desktop') {
+  const home = os.homedir();
+  const s = String(rawPath || '').trim().replace(/^%USERPROFILE%/i, home).replace(/^~(?=[\\/]|$)/, home);
+  if (!s) return '';
+  const low = s.toLowerCase();
+  const folderAliases = {
+    desktop: path.join(home, 'Desktop'),
+    documents: path.join(home, 'Documents'),
+    docs: path.join(home, 'Documents'),
+    downloads: path.join(home, 'Downloads'),
+    download: path.join(home, 'Downloads'),
+    pictures: path.join(home, 'Pictures'),
+    photos: path.join(home, 'Pictures'),
+    videos: path.join(home, 'Videos'),
+    music: path.join(home, 'Music'),
+    home,
+  };
+  if (folderAliases[low]) return folderAliases[low];
+  for (const [k, dir] of Object.entries(folderAliases)) {
+    if (low.startsWith(`${k}/`) || low.startsWith(`${k}\\`)) {
+      return path.join(dir, s.slice(k.length + 1));
+    }
+  }
+  if (!path.isAbsolute(s) && !s.includes('/') && !s.includes('\\')) {
+    return path.join(folderAliases[defaultBase.toLowerCase()] || path.join(home, 'Desktop'), s);
+  }
+  return path.resolve(s);
+}
+
+async function moveToRecycleBin(fullPath) {
+  const safe = String(fullPath || '').replace(/'/g, "''");
+  const isDir = fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory();
+  const cmd = isDir
+    ? `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('${safe}', 'OnlyErrorDialogs', 'SendToRecycleBin')`
+    : `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${safe}', 'OnlyErrorDialogs', 'SendToRecycleBin')`;
+  const r = await runFast(cmd, 8000);
+  return r;
+}
+
+function searchFilesLocal({ rootPath = '', query = '', maxResults = 40 } = {}) {
+  const q = String(query || '').toLowerCase().trim();
+  if (!q) return { ok: false, error: 'Search query is required.' };
+  const home = os.homedir();
+  const roots = rootPath
+    ? [resolveSmartPath(rootPath, 'home')]
+    : [path.join(home, 'Desktop'), path.join(home, 'Documents'), path.join(home, 'Downloads'), path.join(home, 'Videos'), path.join(home, 'Pictures')];
+  const results = [];
+  const skipDirs = new Set(['node_modules', '.git', 'AppData', '$RECYCLE.BIN', 'System Volume Information']);
+  function walk(dir, depth) {
+    if (depth > 4 || results.length >= maxResults) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (results.length >= maxResults) break;
+      const full = path.join(dir, e.name);
+      if (e.name.toLowerCase().includes(q)) {
+        let sizeKB;
+        try { if (e.isFile()) sizeKB = Math.round((fs.statSync(full).size / 1024) * 10) / 10; } catch {}
+        results.push({ name: e.name, path: full, type: e.isDirectory() ? 'dir' : 'file', sizeKB });
+      }
+      if (e.isDirectory() && !skipDirs.has(e.name)) walk(full, depth + 1);
+    }
+  }
+  for (const r of roots) if (fs.existsSync(r)) walk(r, 0);
+  return { ok: true, query, count: results.length, results };
+}
+
+function organizeFolderLocal(folderPath) {
+  const dir = resolveSmartPath(folderPath || 'downloads', 'downloads');
+  if (!dir || !fs.existsSync(dir)) return { ok: false, error: `Folder not found: ${folderPath}` };
+  const categories = {
+    Images: new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg', '.ico', '.heic']),
+    Documents: new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md', '.csv', '.rtf']),
+    Videos: new Set(['.mp4', '.mkv', '.mov', '.avi', '.wmv', '.webm', '.flv']),
+    Audio: new Set(['.mp3', '.wav', '.aac', '.flac', '.m4a', '.ogg']),
+    Archives: new Set(['.zip', '.rar', '.7z', '.tar', '.gz']),
+    Installers: new Set(['.exe', '.msi', '.msix', '.dmg']),
+    Code: new Set(['.js', '.ts', '.tsx', '.jsx', '.py', '.json', '.html', '.css', '.ps1', '.cjs', '.bat', '.sql']),
+  };
+  let moved = 0;
+  const summary = {};
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    const ext = path.extname(e.name).toLowerCase();
+    let bucket = 'Other';
+    for (const [name, set] of Object.entries(categories)) {
+      if (set.has(ext)) { bucket = name; break; }
+    }
+    const dstDir = path.join(dir, bucket);
+    fs.mkdirSync(dstDir, { recursive: true });
+    let dst = path.join(dstDir, e.name);
+    if (fs.existsSync(dst)) {
+      const base = path.basename(e.name, ext);
+      dst = path.join(dstDir, `${base}_${Date.now()}${ext}`);
+    }
+    try {
+      fs.renameSync(path.join(dir, e.name), dst);
+      moved++;
+      summary[bucket] = (summary[bucket] || 0) + 1;
+    } catch {}
+  }
+  return { ok: true, action: 'organize', folder: dir, movedCount: moved, buckets: summary };
+}
+
+async function manageFile({ action, targetPath, destPath, content, query, permanent }) {
   try {
-    const home = os.homedir();
-    const norm = (p) => {
-      const s = String(p || '').trim().replace(/^%USERPROFILE%/i, home).replace(/^~(?=[\\/]|$)/, home);
-      if (!s) return '';
-      if (!path.isAbsolute(s) && !s.includes('/') && !s.includes('\\')) return path.join(home, 'Desktop', s);
-      return path.resolve(s);
-    };
-    const act = String(action || '').toLowerCase();
-    const src = norm(targetPath);
-    const dst = norm(destPath);
+    const act = String(action || '').toLowerCase().trim();
+    if (act === 'search') {
+      return searchFilesLocal({ rootPath: targetPath || '', query: query || destPath || '' });
+    }
+    if (act === 'organize') {
+      return organizeFolderLocal(targetPath || 'downloads');
+    }
+    const src = resolveSmartPath(targetPath, 'desktop');
+    const dst = resolveSmartPath(destPath, 'desktop');
     if (!src) return { ok: false, error: 'targetPath is required' };
-    if (act === 'mkdir') {
+    if (act === 'mkdir' || act === 'create_folder') {
       fs.mkdirSync(src, { recursive: true });
       return { ok: true, action: 'mkdir', path: src };
+    }
+    if (act === 'create_file' || act === 'write_file' || act === 'create') {
+      fs.mkdirSync(path.dirname(src), { recursive: true });
+      const data = String(content ?? '');
+      fs.writeFileSync(src, data, 'utf-8');
+      return { ok: true, action: 'create_file', path: src, bytes: Buffer.byteLength(data, 'utf-8') };
+    }
+    if (act === 'append_file' || act === 'append') {
+      fs.mkdirSync(path.dirname(src), { recursive: true });
+      const data = String(content ?? '');
+      fs.appendFileSync(src, data, 'utf-8');
+      return { ok: true, action: 'append_file', path: src, bytesAppended: Buffer.byteLength(data, 'utf-8') };
     }
     if (act === 'copy') {
       if (!dst) return { ok: false, error: 'destPath required for copy' };
@@ -220,22 +398,52 @@ function manageFile({ action, targetPath, destPath }) {
     }
     if (act === 'move' || act === 'rename') {
       if (!dst) return { ok: false, error: 'destPath required for move/rename' };
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.renameSync(src, dst);
-      return { ok: true, action: act, from: src, to: dst };
+      const finalDst = act === 'rename' && !destPath.includes('/') && !destPath.includes('\\')
+        ? path.join(path.dirname(src), path.basename(dst))
+        : dst;
+      fs.mkdirSync(path.dirname(finalDst), { recursive: true });
+      try {
+        fs.renameSync(src, finalDst);
+      } catch (err) {
+        if (err.code === 'EXDEV') {
+          fs.cpSync(src, finalDst, { recursive: true });
+          fs.rmSync(src, { recursive: true, force: true });
+        } else {
+          throw err;
+        }
+      }
+      return { ok: true, action: act, from: src, to: finalDst };
     }
     if (act === 'delete') {
+      if (!fs.existsSync(src)) return { ok: false, error: `File/folder not found: ${src}` };
+      if (permanent === true) {
+        fs.rmSync(src, { recursive: true, force: true });
+        return { ok: true, action: 'delete', permanent: true, path: src };
+      }
+      const rb = await moveToRecycleBin(src);
+      if (rb.ok && !fs.existsSync(src)) {
+        return { ok: true, action: 'delete', recycleBin: true, path: src, note: 'Moved safely to Recycle Bin' };
+      }
       fs.rmSync(src, { recursive: true, force: true });
-      return { ok: true, action: 'delete', path: src };
+      return { ok: true, action: 'delete', recycleBin: false, path: src };
     }
     if (act === 'reveal') {
       shell.showItemInFolder(src);
       return { ok: true, action: 'reveal', path: src };
     }
-    if (act === 'exists') {
+    if (act === 'exists' || act === 'info') {
       const exists = fs.existsSync(src);
-      const sizeKB = exists && fs.statSync(src).isFile() ? Math.round((fs.statSync(src).size / 1024) * 10) / 10 : undefined;
-      return { ok: true, exists, path: src, sizeKB };
+      if (!exists) return { ok: true, exists: false, path: src };
+      const st = fs.statSync(src);
+      return {
+        ok: true,
+        exists: true,
+        path: src,
+        type: st.isDirectory() ? 'dir' : 'file',
+        sizeKB: st.isFile() ? Math.round((st.size / 1024) * 10) / 10 : undefined,
+        modified: st.mtime.toISOString(),
+        itemCount: st.isDirectory() ? fs.readdirSync(src).length : undefined,
+      };
     }
     return { ok: false, error: `Unknown file action: ${action}` };
   } catch (err) {
@@ -432,8 +640,8 @@ async function runShell(command) {
 
 function listFiles(dirPath) {
   try {
-    const resolved = dirPath && dirPath.trim() ? path.resolve(dirPath) : os.homedir();
-    const entries = fs.readdirSync(resolved, { withFileTypes: true }).slice(0, 120);
+    const resolved = dirPath && dirPath.trim() ? resolveSmartPath(dirPath, 'home') : os.homedir();
+    const entries = fs.readdirSync(resolved, { withFileTypes: true }).slice(0, 140);
     return {
       ok: true,
       path: resolved,
@@ -446,7 +654,7 @@ function listFiles(dirPath) {
 
 function readFileText(filePath) {
   try {
-    const resolved = path.resolve(filePath);
+    const resolved = resolveSmartPath(filePath, 'desktop');
     const content = fs.readFileSync(resolved, 'utf-8').slice(0, 12000);
     return { ok: true, path: resolved, content };
   } catch (err) {
@@ -456,10 +664,7 @@ function readFileText(filePath) {
 
 function writeFileText(filePath, content) {
   try {
-    const raw = String(filePath || '').trim().replace(/^%USERPROFILE%/i, os.homedir()).replace(/^~(?=[\\/]|$)/, os.homedir());
-    const resolved = !path.isAbsolute(raw) && !raw.includes('/') && !raw.includes('\\')
-      ? path.join(os.homedir(), 'Desktop', raw || `ULTRON_${Date.now()}.txt`)
-      : path.resolve(raw);
+    const resolved = resolveSmartPath(filePath, 'desktop') || path.join(os.homedir(), 'Desktop', `ULTRON_${Date.now()}.txt`);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     fs.writeFileSync(resolved, String(content || ''), 'utf-8');
     return { ok: true, path: resolved, bytes: Buffer.byteLength(String(content || ''), 'utf-8') };
@@ -492,8 +697,9 @@ async function uiElements({ windowName = '', query = '', maxItems = 80 } = {}) {
   const safeWin = String(windowName || '').replace(/'/g, "''");
   const safeQuery = String(query || '').toLowerCase().replace(/'/g, "''");
   const limit = Math.max(10, Math.min(120, Number(maxItems) || 80));
-  const cmd = `$sw = [UInput]::GetSystemMetrics(0); $sh = [UInput]::GetSystemMetrics(1); if ($sw -le 0) { $sw = 1920 }; if ($sh -le 0) { $sh = 1080 }; $root = [System.Windows.Automation.AutomationElement]::RootElement; $targetWin = $null; if ('${safeWin}') { $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition); foreach ($w in $wins) { if ($w.Current.Name -like '*${safeWin}*') { $targetWin = $w; break } } }; if (-not $targetWin) { $fg = [UInput]::GetForegroundWindow(); if ($fg -ne [IntPtr]::Zero) { $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($fg) } }; if (-not $targetWin) { '[]' } else { $wantTypes = @('Button','CheckBox','RadioButton','TabItem','MenuItem','Hyperlink','Edit','ComboBox','ListItem','ToggleButton','SplitButton'); $all = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); $out = New-Object System.Collections.Generic.List[object]; $q = '${safeQuery}'; foreach ($el in $all) { if ($out.Count -ge ${limit}) { break }; try { $name = [string]$el.Current.Name; if (-not $name -or $name.Trim() -eq '') { continue }; $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', ''; if ($wantTypes -notcontains $ct) { continue }; if ($el.Current.IsOffscreen) { continue }; if ($q -and -not $name.ToLower().Contains($q)) { continue }; $rect = $el.Current.BoundingRectangle; if ($rect.Width -lt 4 -or $rect.Height -lt 4) { continue }; $cx = [int][Math]::Round($rect.Left + $rect.Width / 2); $cy = [int][Math]::Round($rect.Top + $rect.Height / 2); $nx = [int][Math]::Round(($cx / $sw) * 1000); $ny = [int][Math]::Round(($cy / $sh) * 1000); $out.Add([pscustomobject]@{ name = $name.Trim(); type = $ct; x = $cx; y = $cy; nx = $nx; ny = $ny }) } catch {} }; @{ window = [string]$targetWin.Current.Name; screenW = $sw; screenH = $sh; count = $out.Count; elements = $out } | ConvertTo-Json -Depth 4 -Compress }`;
-  const r = await runFastValue(cmd, 9000);
+  // CRITICAL: Skip ULTRON itself when picking the active window so we inspect the USER'S app!
+  const cmd = `$sw = [UInput]::GetSystemMetrics(0); $sh = [UInput]::GetSystemMetrics(1); if ($sw -le 0) { $sw = 1920 }; if ($sh -le 0) { $sh = 1080 }; $root = [System.Windows.Automation.AutomationElement]::RootElement; $targetWin = $null; if ('${safeWin}') { $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition); foreach ($w in $wins) { try { $wn = [string]$w.Current.Name; if ($wn -like '*${safeWin}*' -and -not $wn.StartsWith('ULTRON')) { $targetWin = $w; break } } catch {} } }; if (-not $targetWin) { $fg = [UInput]::GetForegroundWindow(); if ($fg -ne [IntPtr]::Zero) { try { $elFg = [System.Windows.Automation.AutomationElement]::FromHandle($fg); $fgName = [string]$elFg.Current.Name; if ($fgName -and -not $fgName.StartsWith('ULTRON')) { $targetWin = $elFg } } catch {} } }; if (-not $targetWin) { $alt = [UInput]::GetTopNonUltronWindow(); if ($alt -ne [IntPtr]::Zero) { try { $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($alt) } catch {} } }; if (-not $targetWin) { '[]' } else { $wantTypes = @('Button','CheckBox','RadioButton','TabItem','MenuItem','Hyperlink','Edit','ComboBox','ListItem','ToggleButton','SplitButton','Slider'); $all = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); $out = New-Object System.Collections.Generic.List[object]; $q = '${safeQuery}'; foreach ($el in $all) { if ($out.Count -ge ${limit}) { break }; try { $name = [string]$el.Current.Name; if (-not $name -or $name.Trim() -eq '') { continue }; $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', ''; if ($wantTypes -notcontains $ct) { continue }; if ($el.Current.IsOffscreen) { continue }; if ($q -and -not $name.ToLower().Contains($q)) { continue }; $rect = $el.Current.BoundingRectangle; if ($rect.Width -lt 4 -or $rect.Height -lt 4) { continue }; $cx = [int][Math]::Round($rect.Left + $rect.Width / 2); $cy = [int][Math]::Round($rect.Top + $rect.Height / 2); $nx = [int][Math]::Round(($cx / $sw) * 1000); $ny = [int][Math]::Round(($cy / $sh) * 1000); $out.Add([pscustomobject]@{ name = $name.Trim(); type = $ct; x = $cx; y = $cy; nx = $nx; ny = $ny }) } catch {} }; @{ window = [string]$targetWin.Current.Name; screenW = $sw; screenH = $sh; count = $out.Count; elements = $out } | ConvertTo-Json -Depth 4 -Compress }`;
+  const r = await runFastValue(cmd, 9500);
   if (!r.ok || !r.value) return { ok: false, error: r.error || 'UI inspection failed' };
   try { return { ok: true, ...JSON.parse(r.value) }; }
   catch { return { ok: false, error: 'Failed to parse UI elements', raw: r.value.slice(0, 500) }; }
@@ -504,11 +710,56 @@ async function clickElement({ name = '', windowName = '', controlType = '' } = {
   const safeWin = String(windowName || '').replace(/'/g, "''");
   const safeType = String(controlType || '').toLowerCase().replace(/'/g, "''");
   if (!safeName) return { ok: false, error: 'Element name is required' };
-  const cmd = `$root = [System.Windows.Automation.AutomationElement]::RootElement; $targetWin = $null; if ('${safeWin}') { $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition); foreach ($w in $wins) { if ($w.Current.Name -like '*${safeWin}*') { $targetWin = $w; break } } }; if (-not $targetWin) { $fg = [UInput]::GetForegroundWindow(); if ($fg -ne [IntPtr]::Zero) { $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($fg) } }; if (-not $targetWin) { throw 'No active window found' }; $all = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); $best = $null; $q = '${safeName}'; $wantCt = '${safeType}'; foreach ($el in $all) { try { $n = ([string]$el.Current.Name).Trim(); if (-not $n) { continue }; $ct = ($el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '').ToLower(); if ($wantCt -and $ct -ne $wantCt) { continue }; if ($el.Current.IsOffscreen) { continue }; $nl = $n.ToLower(); if ($nl -eq $q) { $best = $el; break }; if (-not $best -and $nl.Contains($q)) { $best = $el } } catch {} }; if (-not $best) { throw "UI element not found: ${safeName}" }; $elName = [string]$best.Current.Name; $method = 'click'; try { $inv = $null; if ($best.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) { $inv.Invoke(); $method = 'invoke' } elseif ($best.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$inv)) { $inv.Toggle(); $method = 'toggle' } elseif ($best.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$inv)) { $inv.Select(); $method = 'select' } else { throw 'fallback' } } catch { $rect = $best.Current.BoundingRectangle; $cx = [int][Math]::Round($rect.Left + $rect.Width / 2); $cy = [int][Math]::Round($rect.Top + $rect.Height / 2); [UInput]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 15; [UInput]::mouse_event(0x0002,0,0,0,0); [UInput]::mouse_event(0x0004,0,0,0,0); $method = "mouse($cx,$cy)" }; @{ clicked = $elName; window = [string]$targetWin.Current.Name; method = $method } | ConvertTo-Json -Compress`;
-  const r = await runFastValue(cmd, 9000);
+  const cmd = `$root = [System.Windows.Automation.AutomationElement]::RootElement; $targetWin = $null; if ('${safeWin}') { $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition); foreach ($w in $wins) { try { $wn = [string]$w.Current.Name; if ($wn -like '*${safeWin}*' -and -not $wn.StartsWith('ULTRON')) { $targetWin = $w; break } } catch {} } }; if (-not $targetWin) { $fg = [UInput]::GetForegroundWindow(); if ($fg -ne [IntPtr]::Zero) { try { $elFg = [System.Windows.Automation.AutomationElement]::FromHandle($fg); $fgName = [string]$elFg.Current.Name; if ($fgName -and -not $fgName.StartsWith('ULTRON')) { $targetWin = $elFg } } catch {} } }; if (-not $targetWin) { $alt = [UInput]::GetTopNonUltronWindow(); if ($alt -ne [IntPtr]::Zero) { try { $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($alt) } catch {} } }; if (-not $targetWin) { throw 'No active user window found' }; $hwnd = [IntPtr]$targetWin.Current.NativeWindowHandle; if ($hwnd -ne [IntPtr]::Zero) { [UInput]::ShowWindow($hwnd, 9) | Out-Null; [UInput]::SetForegroundWindow($hwnd) | Out-Null }; $all = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); $best = $null; $q = '${safeName}'; $wantCt = '${safeType}'; foreach ($el in $all) { try { $n = ([string]$el.Current.Name).Trim(); if (-not $n) { continue }; $ct = ($el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '').ToLower(); if ($wantCt -and $ct -ne $wantCt) { continue }; if ($el.Current.IsOffscreen) { continue }; $nl = $n.ToLower(); if ($nl -eq $q) { $best = $el; break }; if (-not $best -and $nl.Contains($q)) { $best = $el } } catch {} }; if (-not $best) { throw "UI element not found: ${safeName}" }; $elName = [string]$best.Current.Name; $method = 'click'; try { $inv = $null; if ($best.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) { $inv.Invoke(); $method = 'invoke' } elseif ($best.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$inv)) { $inv.Toggle(); $method = 'toggle' } elseif ($best.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$inv)) { $inv.Select(); $method = 'select' } elseif ($best.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$inv)) { $inv.Expand(); $method = 'expand' } else { throw 'fallback' } } catch { $rect = $best.Current.BoundingRectangle; $cx = [int][Math]::Round($rect.Left + $rect.Width / 2); $cy = [int][Math]::Round($rect.Top + $rect.Height / 2); [UInput]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 60; [UInput]::mouse_event(0x0002,0,0,0,0); [UInput]::mouse_event(0x0004,0,0,0,0); $method = "mouse($cx,$cy)" }; @{ clicked = $elName; window = [string]$targetWin.Current.Name; method = $method } | ConvertTo-Json -Compress`;
+  const r = await runFastValue(cmd, 9500);
   if (!r.ok || !r.value) return { ok: false, error: r.error || `Element not found: ${name}` };
   try { return { ok: true, ...JSON.parse(r.value) }; }
   catch { return { ok: true, result: r.value }; }
+}
+
+// Helper: real WinRT Windows.Devices.Radios control for Wi-Fi & Bluetooth (NO Settings popup!)
+async function setWindowsRadio(kind, mode = 'toggle') {
+  const safeKind = kind === 'Bluetooth' ? 'Bluetooth' : 'WiFi';
+  const targetState = mode === 'on' ? 'On' : mode === 'off' ? 'Off' : 'Toggle';
+  const ps = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+Function Await($WinRtTask, $ResultType) {
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(-1) | Out-Null
+  $netTask.Result
+}
+[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioState,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+$access = Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus])
+$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$r = $radios | Where-Object { $_.Kind -eq '${safeKind}' } | Select-Object -First 1
+if (-not $r) { Write-Output 'ERR:NOT_FOUND'; exit 1 }
+$cur = $r.State.ToString()
+if ('${mode}' -eq 'status') { Write-Output "STATE:$cur"; exit 0 }
+$desired = if ('${targetState}' -eq 'Toggle') { if ($cur -eq 'On') { [Windows.Devices.Radios.RadioState]::Off } else { [Windows.Devices.Radios.RadioState]::On } } elseif ('${targetState}' -eq 'On') { [Windows.Devices.Radios.RadioState]::On } else { [Windows.Devices.Radios.RadioState]::Off }
+$res = Await ($r.SetStateAsync($desired)) ([Windows.Devices.Radios.RadioAccessStatus])
+Write-Output "OK:$($r.State.ToString()):$res"
+`;
+  const r = await runPsTemp(ps, 12000);
+  if (r.stdout.startsWith('STATE:')) return { ok: true, radio: safeKind, state: r.stdout.slice(6).trim() };
+  if (r.stdout.startsWith('OK:')) {
+    const [, st, access] = r.stdout.split(':');
+    return { ok: access === 'Allowed' || st === targetState, radio: safeKind, state: st, access };
+  }
+  return { ok: false, radio: safeKind, error: r.stdout || r.stderr || 'Radio control failed' };
+}
+
+// Helper: open a specific Windows Settings page and auto-click its real toggle/button!
+async function openSettingAndToggle(uri, buttonHints = []) {
+  await shell.openExternal(uri);
+  await new Promise((r) => setTimeout(r, 1500));
+  for (const hint of buttonHints) {
+    const hit = await clickElement({ name: hint, windowName: 'Settings' });
+    if (hit.ok) return { ok: true, opened: uri, clicked: hit.clicked, method: hit.method };
+  }
+  return { ok: true, opened: uri, clicked: null, note: 'Opened Settings page; toggle control not auto-matched.' };
 }
 
 // =========================================================================
@@ -547,6 +798,32 @@ async function windowsSetting({ action = '', value = '' } = {}) {
     settings_open: 'ms-settings:',
   };
 
+  // 1) REAL INSTANT HARDWARE/RADIO TOGGLES (NO SETTINGS WINDOW!)
+  if (act === 'wifi_on' || act === 'wifi_off' || act === 'wifi_toggle' || act === 'wifi_status') {
+    const mode = act === 'wifi_on' ? 'on' : act === 'wifi_off' ? 'off' : act === 'wifi_status' ? 'status' : 'toggle';
+    const res = await setWindowsRadio('WiFi', mode);
+    if (res.ok) return { ...res, action: act };
+    return openSettingAndToggle('ms-settings:network-wifi', ['Wi-Fi']);
+  }
+  if (act === 'bluetooth_on' || act === 'bluetooth_off' || act === 'bluetooth_toggle' || act === 'bluetooth_status') {
+    const mode = act === 'bluetooth_on' ? 'on' : act === 'bluetooth_off' ? 'off' : act === 'bluetooth_status' ? 'status' : 'toggle';
+    const res = await setWindowsRadio('Bluetooth', mode);
+    if (res.ok) return { ...res, action: act };
+    return openSettingAndToggle('ms-settings:bluetooth', ['Bluetooth']);
+  }
+  if (act === 'airplane_on' || act === 'airplane_off' || act === 'airplane_toggle') {
+    return openSettingAndToggle('ms-settings:network-airplanemode', ['Airplane mode']);
+  }
+  if (act === 'night_light_toggle' || act === 'night_light_on' || act === 'night_light_off') {
+    return openSettingAndToggle('ms-settings:nightlight', ['Turn on now', 'Turn off now', 'Night light']);
+  }
+  if (act === 'battery_saver_toggle' || act === 'battery_saver_on' || act === 'battery_saver_off') {
+    return openSettingAndToggle('ms-settings:batterysaver', ['Turn on now', 'Turn off now', 'Energy saver', 'Battery saver']);
+  }
+  if (act === 'hotspot_toggle' || act === 'hotspot_on' || act === 'hotspot_off') {
+    return openSettingAndToggle('ms-settings:network-mobilehotspot', ['Mobile hotspot']);
+  }
+
   if (deepLinks[act]) {
     await shell.openExternal(deepLinks[act]);
     return { ok: true, action: act, opened: deepLinks[act] };
@@ -565,19 +842,35 @@ async function windowsSetting({ action = '', value = '' } = {}) {
     return r.ok ? { ok: true, action: act, brightness: lvl } : { ok: false, error: r.error || 'Brightness control not supported on external monitor' };
   }
 
-  if (act === 'volume_up' || act === 'volume_down' || act === 'mute_toggle') {
-    const steps = Math.max(1, Math.min(25, Number(val) || 5));
-    const vk = act === 'mute_toggle' ? 173 : act === 'volume_up' ? 175 : 174;
-    const repeat = act === 'mute_toggle' ? 1 : steps;
-    const r = await runFast(`$wsh = New-Object -ComObject WScript.Shell; 1..${repeat} | ForEach-Object { $wsh.SendKeys([char]${vk}) }`, 6000);
-    return { ok: r.ok, action: act, steps: repeat, error: r.error };
+  if (act === 'volume_get') {
+    const r = await runFastValue(`"$([UAudio]::GetVolume())|$([UAudio]::GetMute())"`, 4000);
+    if (r.ok && r.value) {
+      const [pct, muted] = r.value.split('|');
+      return { ok: true, action: act, volumePercent: Number(pct), muted: muted === 'True' };
+    }
+    return { ok: false, error: r.error };
+  }
+
+  if (act === 'mute_on' || act === 'mute_off' || act === 'mute_toggle') {
+    const cmd =
+      act === 'mute_on' ? `[UAudio]::SetMute($true); 'True'`
+      : act === 'mute_off' ? `[UAudio]::SetMute($false); 'False'`
+      : `$m = -not [UAudio]::GetMute(); [UAudio]::SetMute($m); "$m"`;
+    const r = await runFastValue(cmd, 4000);
+    return r.ok ? { ok: true, action: act, muted: r.value === 'True' } : { ok: false, error: r.error };
+  }
+
+  if (act === 'volume_up' || act === 'volume_down') {
+    const delta = Math.max(1, Math.min(50, Number(val) || 10));
+    const sign = act === 'volume_up' ? 1 : -1;
+    const r = await runFastValue(`$cur = [UAudio]::GetVolume(); $nxt = [Math]::Max(0, [Math]::Min(100, $cur + (${sign * delta}))); [UAudio]::SetVolume($nxt); if ($nxt -gt 0) { [UAudio]::SetMute($false) }; "$nxt"`, 4000);
+    return r.ok ? { ok: true, action: act, volumePercent: Number(r.value) } : { ok: false, error: r.error };
   }
 
   if (act === 'volume_set') {
     const pct = Math.max(0, Math.min(100, Math.round(Number(val) || 50)));
-    const stepsUp = Math.round(pct / 2);
-    const r = await runFast(`$wsh = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object { $wsh.SendKeys([char]174) }; 1..${stepsUp} | ForEach-Object { $wsh.SendKeys([char]175) }`, 6000);
-    return r.ok ? { ok: true, action: act, volumePercent: pct } : { ok: false, error: r.error };
+    const r = await runFastValue(`[UAudio]::SetVolume(${pct}); if (${pct} -gt 0) { [UAudio]::SetMute($false) }; "$([UAudio]::GetVolume())"`, 4000);
+    return r.ok ? { ok: true, action: act, volumePercent: Number(r.value) } : { ok: false, error: r.error };
   }
 
   if (act === 'show_desktop' || act === 'minimize_all') {
@@ -819,6 +1112,9 @@ module.exports = {
   readFileText,
   writeFileText,
   manageFile,
+  searchFilesLocal,
+  organizeFolderLocal,
+  setWindowsRadio,
   focusWindow,
   uiElements,
   clickElement,

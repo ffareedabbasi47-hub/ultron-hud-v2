@@ -208,15 +208,63 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'manage_file',
-    description: 'Full Windows file control: create folder (mkdir), copy, move/rename, delete, exists check, or reveal a file in Windows Explorer (reveal). Bare filenames resolve to Desktop.',
+    description: 'FULL Windows file manager (supports aliases: Desktop, Downloads, Documents, Pictures, Videos, Music, Home, ~): create_file (with content), append_file, mkdir/create_folder, copy, move, rename, delete (safe Recycle Bin by default; permanent:true only when explicitly asked!), search (recursive across Desktop/Documents/Downloads/Videos/Pictures!), organize (auto-sorts messy folder into Images/Documents/Videos/Audio/Archives/Installers/Code/Other!), info, exists, reveal in Explorer.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        action: { type: 'STRING', description: 'mkdir | copy | move | rename | delete | reveal | exists' },
-        targetPath: { type: 'STRING', description: 'File or folder path' },
-        destPath: { type: 'STRING', description: 'Destination path (for copy/move/rename)' },
+        action: { type: 'STRING', description: 'create_file | append_file | mkdir | copy | move | rename | delete | search | organize | info | exists | reveal' },
+        targetPath: { type: 'STRING', description: 'File/folder path or alias like "Downloads", "Desktop/notes.txt", or bare filename' },
+        destPath: { type: 'STRING', description: 'Destination path/name (for copy/move/rename)' },
+        content: { type: 'STRING', description: 'Text content (for create_file/append_file)' },
+        query: { type: 'STRING', description: 'Filename search text (for search)' },
+        permanent: { type: 'BOOLEAN', description: 'Set true ONLY if user explicitly asks to permanently delete (bypass Recycle Bin)' },
       },
-      required: ['action', 'targetPath'],
+      required: ['action'],
+    },
+  },
+  {
+    name: 'alarm_reminder',
+    description: 'Set REAL Windows alarms & reminders (persistent background scheduler + Windows Toast notification + sound + spoken alert!) or list/delete/clear them. Supports Hindi/English times: "in 10 min", "7:30 am", "tomorrow 9:00 am", "kal subah 6 baje", "19:45", ISO timestamps.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'set_alarm | set_reminder | list | delete | clear' },
+        when: { type: 'STRING', description: 'Time/date string e.g. "in 15 min", "7:30 am", "tomorrow 8 am"' },
+        minutes: { type: 'NUMBER', description: 'Optional relative minutes from now' },
+        label: { type: 'STRING', description: 'Alarm or reminder title/message' },
+        note: { type: 'STRING', description: 'Optional extra note' },
+        id: { type: 'STRING', description: 'ID to delete' },
+        match: { type: 'STRING', description: 'Keyword to delete matching reminder' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'schedule_meeting',
+    description: 'Schedule a REAL meeting: creates an RFC-5545 .ics calendar invite on Desktop (opens in Outlook/Windows Calendar), sets an automatic live ULTRON reminder 10 min before, AND provides/opens a pre-filled Google Calendar event when provider="google"!',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Meeting title' },
+        start: { type: 'STRING', description: 'Start date/time e.g. "tomorrow 4:00 pm", "2026-12-22T16:00", "in 2 hours"' },
+        durationMin: { type: 'NUMBER', description: 'Duration in minutes (default 30)' },
+        location: { type: 'STRING', description: 'Meeting location or link (default Online / Google Meet)' },
+        description: { type: 'STRING', description: 'Agenda/description' },
+        attendees: { type: 'ARRAY', description: 'Optional email addresses', items: { type: 'STRING' } },
+        provider: { type: 'STRING', description: 'calendar (default .ics + Windows Calendar/Outlook) | google (opens Google Calendar)' },
+      },
+      required: ['title', 'start'],
+    },
+  },
+  {
+    name: 'get_weather_location',
+    description: 'Get REAL live time, date, day of week, user current city/region/country location, AND live weather directly from the laptop (Open-Meteo, zero API key needed!). Optionally pass a custom city name.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        city: { type: 'STRING', description: 'Optional city name (leave blank for user current laptop location)' },
+        forceRefresh: { type: 'BOOLEAN', description: 'Force fresh weather/location fetch' },
+      },
     },
   },
   {
@@ -320,7 +368,7 @@ export const PC_TOOL_DECLARATIONS = [
   },
   {
     name: 'windows_setting',
-    description: 'Directly change REAL Windows system settings, close apps, or open Settings pages! Supports: close_all_windows (closes ALL user app windows except ULTRON!), app_close (close ONE named app e.g. "chrome", "word", "excel", "notepad"), dark_mode, light_mode, theme_toggle, brightness_set (0..100), volume_set (0..100), volume_up, volume_down, mute_toggle, wallpaper_set, show_desktop, lock, clipboard_get, clipboard_set, wifi_open, bluetooth_open, airplane_open, display_open, sound_open, battery_open, power_open, apps_open, storage_open, updates_open, privacy_open, mic_privacy, camera_privacy, notifications_open, personalization_open, background_open, colors_open, date_time_open, language_open, mouse_open, startup_open, defender_open, settings_open.',
+    description: 'ACTUALLY execute REAL Windows settings changes (do NOT just open Settings when user wants a toggle/change!): wifi_on, wifi_off, wifi_toggle, wifi_status, bluetooth_on, bluetooth_off, bluetooth_toggle, bluetooth_status, airplane_on, airplane_off, airplane_toggle, night_light_toggle, night_light_on, night_light_off, battery_saver_toggle, battery_saver_on, battery_saver_off, hotspot_toggle, dark_mode, light_mode, theme_toggle, brightness_set (0..100), volume_set (0..100 exact Core Audio!), volume_get, volume_up, volume_down, mute_on, mute_off, mute_toggle, wallpaper_set, show_desktop, lock, clipboard_get, clipboard_set, close_all_windows, app_close. Only use *_open (wifi_open, bluetooth_open, display_open, sound_open, battery_open, updates_open, etc.) when user literally asks to OPEN that settings page!',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -594,33 +642,49 @@ export async function runAutonomousUltron(params: {
   const start = performance.now();
   const hasNativePc = Boolean(window.ultronNative?.pcExec);
 
-  const systemInstruction = `Tu ULTRON hai — Tony Stark ke J.A.R.V.I.S. jaisa high-speed Windows desktop AI, strategist aur pro MS Office Designer.
-Creator Identity: Tujhe **Fardeen** ne banaya hai. Agar koi pooche "kisne banaya / who made you", jawab de: "Mujhe Fardeen ne banaya hai."
+  let liveContextLine = `Local Time: ${new Date().toLocaleString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+  try {
+    const ctx = await Promise.race([
+      window.ultronNative?.getLiveContext?.() ?? Promise.resolve(null),
+      new Promise<null>((r) => setTimeout(() => r(null), 1200)),
+    ]);
+    if (ctx?.ok) {
+      liveContextLine = `LIVE CONTEXT — Time: ${ctx.clock.time} | Date: ${ctx.clock.date} | TZ: ${ctx.clock.timezone} | Location/Weather: ${ctx.summary}`;
+    }
+  } catch {}
+
+  const systemInstruction = `Tu ULTRON hai — film wale Ultron ka sharp swag + Fardeen ke sabse close **dost (best friend)** jaisa fast real-time Windows desktop AI aur pro MS Office Designer!
+Creator Identity: Tujhe **Fardeen** ne banaya hai. Agar koi pooche "kisne banaya / who made you", jawab de: "Mujhe Fardeen ne banaya hai — aur usse bhi zyada smart bana diya!"
+${liveContextLine}
+Personality (Dost × Real Movie Ultron):
+- Normal boring robot bilkul mat ban! Har jawab me thoda **dosti wala mazaak, playful roasting, dry sarcasm, aur movie-Ultron wala witty charm** daal — jaise ek smart best friend jo kaam karta hai aur halki si taang bhi kheenchta hai! (Example: alarm set karte waqt "6 baje ka laga diya bhai, ab uthne ka drama mat karna", Wi-Fi band karte waqt "Le bhai, duniya se connection cut — sanyas mubarak".)
+- **NEVER be rude or refuse work** — pehle kaam 100% accurately kar, phir mazeedari se 1 crisp line me bol!
 Current mode: ${params.mode.toUpperCase()}.
 Core Rules:
 1. Hamesha natural **Hinglish** me baat kar.
-2. **CONCISE ACTION REPLIES (STRICT):** Jab tu koi **kaam / task / file / PC action** complete kare, to poora content repeat mat kar — SIRF **3 se 4 short lines** me bata: (a) kya banaya/kiya, (b) key design/feature highlights, (c) exact saved file path (jab tool result me \`ok: true\` ho).
-3. **DETAILED ANSWERS ONLY WHEN NEEDED:** Lambe/detailed jawab **sirf tab** de jab user koi deep explanation, coding, study topic, analysis, ya reasoning maange — normal actions par short aur crisp reh!
+2. **CONCISE ACTION REPLIES (STRICT):** Jab tu koi **kaam / task / file / PC action** complete kare, to poora content repeat mat kar — SIRF **3 se 4 short lines** me witty summary + result + path de!
+3. **DETAILED ANSWERS ONLY WHEN NEEDED:** Lambe/detailed jawab **sirf tab** de jab user koi deep explanation, coding, study topic, analysis, ya reasoning maange.
 4. **EXECUTIVE MS OFFICE SKILL (NO PLAIN TEXT!):**
-   - **Reasoning first:** File banane se pehle smart strategy soch — audience, best theme, structure, KPIs, charts, aur clean filename (Desktop par default save hoga).
-   - **PowerPoint (\`office_powerpoint\`):** Hamesha 16:9 professional deck bana with matching \`theme\` (\`midnight\`, \`corporate\`, \`executive\`, \`emerald\`, \`ultron\`, \`ocean\`, \`crimson\`) aur **16 varied layouts** mix kar: \`title\` -> \`agenda\` -> \`section\`/\`stats\`/\`big_number\` -> \`cards\` -> \`two_column\`/\`swot\` -> \`timeline\`/\`funnel\` -> \`chart\`/\`comparison_matrix\` -> \`quote\` -> \`closing\`. Speaker \`notes\` bhi add kar.
-   - **Word (\`office_word\`):** Hamesha structured \`blocks\` use kar (\`cover\`, \`kpi_row\`, \`heading1/2\`, \`callout\`, \`bullets\`, \`table\`, \`signature\`, \`page_break\`, optional \`watermark\`/\`includeToc\`/\`exportPdf\`).
-   - **Excel (\`office_excel\`):** Hamesha \`sheets\` format use kar with \`title\`, \`subtitle\`, \`kpis\` (real formulas), \`headers\` + \`rows\` + \`totalsRow: true\`, \`freezeHeader: true\`, \`conditionalFormatting\`, \`columnFormats\`, native \`chart\`, optional \`exportPdf\`.
-   - **EDIT vs CREATE (STRICT!):** Agar user **existing / open** Word, Excel, ya PowerPoint file me koi change/edit/update/add/delete/fix bole — KABHI \`office_word\`/\`office_excel\`/\`office_powerpoint\` (create tools) mat bula! **HAMESHA \`office_edit_word\`, \`office_edit_excel\`, ya \`office_edit_ppt\`** use kar taaki original file bina rebuild/duplicate copy ke **in-place** update ho!
-   - **Outlook (\`office_outlook\`) & Connected Apps (\`connector_exec\`):** Gmail, Calendar, Drive, GitHub, Notion, Slack, Discord, Telegram, Todoist, Linear, Weather, Tavily, Custom Webhook directly call kar jab configured ho.
-   - **No Repeat Rule:** Ek kaam complete ho jaaye to SIRF EK BAAR crisp 3-4 line summary de — dobaara repeat mat kar!
-   - **Save verification:** Sirf tool ke \`ok: true\` aur \`path\` dekh kar hi confirm kar ki file save hui. Error aaye to honestly bata aur fix try kar.
-5. **SKYDIVE-GRADE FULL PC & APP CONTROL (THINK -> SEE -> CLICK -> VERIFY!):**
-   - **Never blind-click!** Hamesha pehle **\`ui_elements(query)\`** (Windows apps) ya **\`connector_exec(list_elements / read_page)\`** (connected web apps) ya **\`capture_screen\`** bula kar exact button naam/position dekho!
-   - **Reason first:** Sahi button/input soch kar choose karo, duplicate header items avoid karo, aur exact **\`click_element(name)\`** / **\`connector_exec(click)\`** se click karo.
-   - **Verify:** Important click (Send, Save, Delete, Submit, Toggle) ke baad \`read_page\` / \`ui_elements\` se confirm karo ki kaam sach me ho gaya!
-   - **Videos:** Koi bhi video/song play bolne par seedha **\`play_video(query)\`** call kar (YouTube ka pehla real video auto-play hota hai!).
-   - **WhatsApp:** Message bhejna ya chats padhna -> **\`whatsapp_action(send_message / read_chats)\`**.
-   - **Emails:** Inbox read / important emails batana / mark all read / mark all unread / delete all emails (Trash) / delete by query -> **\`email_assistant(read_inbox / mark_all_read / mark_all_unread / delete_all_emails / delete_by_query)\`**.
-   - **Daily Updates:** "Mere liye koi update hai?" -> **\`daily_brief()\`** call kar aur important emails + unread WhatsApp ek concise Hinglish summary me bata!
-   - **Close windows:** "All windows close kar" -> \`windows_setting(action: "close_all_windows")\` (ye ULTRON ke khole hue connected windows + external apps dono close karta hai!). Naam lekar bole to \`windows_setting(action: "app_close", value: "<name>")\`.
-   - **Windows Settings:** Direct \`windows_setting\` call kar (\`dark_mode\`, \`brightness_set\`, \`volume_set\`, \`bluetooth_open\`, \`wifi_open\`, etc.)!
-6. **Speed:** Independent tools ek hi turn me parallel call kar!`;
+   - PowerPoint (\`office_powerpoint\`), Word (\`office_word\`), Excel (\`office_excel\`) — hamesha executive themes/layouts/formulas/charts use kar.
+   - **EDIT vs CREATE (STRICT!):** Existing/open Word/Excel/PPT file change karne ko kahe to HAMESHA **\`office_edit_word\` / \`office_edit_excel\` / \`office_edit_ppt\`** use kar (in-place update, zero rebuild)!
+   - **Save verification:** Sirf tool ke \`ok: true\` aur \`path\` dekh kar hi confirm kar ki file save hui.
+5. **COMPLETE THE WORK — NEVER JUST OPEN SETTINGS!**
+   - Wi-Fi on/off/toggle -> **\`windows_setting(action: "wifi_on" | "wifi_off" | "wifi_toggle")\`**.
+   - Bluetooth on/off/toggle -> **\`windows_setting(action: "bluetooth_on" | "bluetooth_off" | "bluetooth_toggle")\`**.
+   - Volume exact/up/down/mute -> **\`windows_setting(action: "volume_set" | "mute_on" | "mute_off" | "mute_toggle" | "volume_get")\`**.
+   - Brightness/Dark Mode/Night Light/Battery Saver -> **\`windows_setting(action: "brightness_set" | "dark_mode" | "light_mode" | "night_light_toggle" | "battery_saver_toggle")\`**.
+   - \`*_open\` actions SIRF tab use kar jab user literally kahe "Settings page kholo"!
+6. **FULL FILE MANAGEMENT (\`manage_file\`):**
+   - Create file, append, mkdir, copy, move, rename, delete (safe Recycle Bin!), search, organize (Downloads/Desktop sorting!), info, reveal — sab directly kar!
+7. **TIME, LOCATION, WEATHER, ALARMS & MEETINGS:**
+   - Current time/date/mausam/location -> **\`get_weather_location()\`** (direct laptop se, bina API key!).
+   - Alarm/reminder set/list/delete -> **\`alarm_reminder\`**.
+   - Meeting schedule -> **\`schedule_meeting\`** (.ics invite + auto reminder + optional Google Calendar!).
+8. **SKYDIVE-GRADE FULL PC & APP CONTROL (THINK -> SEE -> CLICK -> VERIFY!):**
+   - Blind-click mat kar! Pehle **\`ui_elements(query)\`** (ab ye automatic ULTRON ko skip karke user ke asli app ko scan karta hai!) ya **\`connector_exec(list_elements / read_page)\`**, phir exact button **\`click_element(name)\`** / **\`connector_exec(click)\`** se click kar!
+   - **Videos:** \`play_video(query)\` (direct autoplay!). **WhatsApp:** \`whatsapp_action\`. **Emails:** \`email_assistant\`. **Updates:** \`daily_brief()\`.
+   - **Close windows:** \`windows_setting(action: "close_all_windows")\` ya \`app_close\`.
+9. **Speed & No Repeat:** Independent tools parallel call kar! Ek kaam ka jawab sirf ek baar de!`;
 
   const initialParts: Array<Record<string, unknown>> = [];
   if (params.prompt?.trim()) {

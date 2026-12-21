@@ -135,6 +135,14 @@ export interface NativeBridge {
   captureScreen: (opts?: { hideSelf?: boolean }) => Promise<string | null>;
   getDisplaySize?: () => Promise<{ width: number; height: number; scaleFactor: number }>;
   getTelemetry?: () => Promise<SystemTelemetry>;
+  getLiveContext?: (opts?: { forceRefresh?: boolean }) => Promise<{
+    ok: boolean;
+    clock: { time: string; date: string; timezone: string; dayOfWeek: string };
+    location: { city: string; region: string; country: string; timezone: string; source: string };
+    weather: { tempC: number; feelsLikeC: number; condition: string; humidityPct: number; windKmh: number; todayMaxC: number | null; todayMinC: number | null; rainChancePct: number | null } | null;
+    summary: string;
+  }>;
+  onReminderAlert?: (cb: (alert: { id: string; type: string; label: string; title: string; body: string; triggerAt: number }) => void) => () => void;
   pcExec?: (tool: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   onHotkey: (callback: (kind: 'summon' | 'kill') => void) => () => void;
 }

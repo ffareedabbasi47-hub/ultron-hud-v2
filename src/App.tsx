@@ -108,6 +108,28 @@ export default function App() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (!window.ultronNative?.onReminderAlert) return;
+    return window.ultronNative.onReminderAlert((alert) => {
+      const msg = `${alert.title} — ${alert.body}`;
+      setToast(msg);
+      window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 6500);
+      setMessages((prev) => [
+        ...prev.slice(-39),
+        { id: `rem-${Date.now()}`, role: 'ultron', text: msg, timestamp: nowStamp(), mode: 'act' },
+      ]);
+      if (settingsRef.current.voiceReplyTts) {
+        const spoken =
+          alert.type === 'alarm'
+            ? `Oye Fardeen bhai, uth ja! ${alert.label} ka alarm baj raha hai.`
+            : alert.type === 'meeting'
+            ? `Bhai, meeting ka time ho raha hai: ${alert.label}. Ready ho ja!`
+            : `Yaad dila diya bhai — ${alert.label}.`;
+        speakOutLoud(spoken);
+      }
+    });
+  }, []);
   const pushToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
@@ -565,7 +587,7 @@ export default function App() {
           screenDataUrl: freshFrame,
           shouldAbort: () => abortAgentRef.current,
           onToolStep: (step) => {
-            if (!step.result && ['open_app', 'focus_window', 'play_video', 'whatsapp_action', 'email_assistant', 'daily_brief', 'click_at', 'click_element', 'ui_elements', 'windows_setting', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'office_edit_word', 'office_edit_excel', 'office_edit_ppt', 'office_outlook', 'connector_exec', 'manage_file', 'run_command'].includes(step.tool)) {
+            if (!step.result && ['open_app', 'focus_window', 'play_video', 'whatsapp_action', 'email_assistant', 'daily_brief', 'alarm_reminder', 'schedule_meeting', 'get_weather_location', 'click_at', 'click_element', 'ui_elements', 'windows_setting', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'office_edit_word', 'office_edit_excel', 'office_edit_ppt', 'office_outlook', 'connector_exec', 'manage_file', 'run_command'].includes(step.tool)) {
               triggerAutoSkydive(`ULTRON • ${step.tool.toUpperCase()}`);
             }
             const detail = Object.entries(step.args).map(([k, v]) => `${k}: ${String(v).slice(0, 28)}`).join(' • ') || 'Running';
