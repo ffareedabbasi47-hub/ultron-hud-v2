@@ -205,6 +205,19 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
             onChange={voiceReplyTts => onUpdateSettings({ voiceReplyTts })} />
         </div>
 
+        <div className="glass-panel rounded-2xl px-4 py-3 grid gap-4 md:grid-cols-2">
+          <div className="flex items-center justify-between gap-3">
+            <div><p className="text-sm text-white">Soft voice boost</p>
+              <p className="text-xs text-slate-300">Boost quiet speech. Turn off in noisy rooms for noise suppression.</p></div>
+            <ToggleSwitch label="Soft voice boost" checked={settings.softVoice} onChange={softVoice => onUpdateSettings({softVoice})} />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <div><p className="text-sm text-white">Fast replies</p>
+              <p className="text-xs text-slate-300">Shorter pause before replying. Turn off for longer pauses. Applies next call.</p></div>
+            <ToggleSwitch label="Fast replies" checked={settings.fastReply} onChange={fastReply => onUpdateSettings({fastReply})} />
+          </div>
+        </div>
+
         {/* Status Bar */}
         <div className="glass-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">

@@ -41,6 +41,8 @@ const DEFAULT_SETTINGS: GeminiSettings = {
   liveScreenVision: true,
   cursorControl: true,
   voiceInterrupt: true,
+  softVoice: true,
+  fastReply: true,
   handsFreeVoice: true,
   voiceReplyTts: true,
   autoSkydive: true,
@@ -199,11 +201,12 @@ export default function App() {
   // Keep live audio filter options updated on the fly!
   useEffect(() => {
     liveEngineRef.current?.updateAudioOptions({
+      softVoice: settings.softVoice, voiceInterrupt: settings.voiceInterrupt,
       voiceFilter: settings.voiceFilter,
       echoGuard: settings.echoGuard,
       noiseGate: settings.noiseGate,
     });
-  }, [settings.voiceFilter, settings.echoGuard, settings.noiseGate]);
+  }, [settings.voiceFilter, settings.echoGuard, settings.noiseGate, settings.softVoice, settings.voiceInterrupt]);
 
   useEffect(() => {
     loadGeminiKey().then(async (res) => {
@@ -519,7 +522,9 @@ export default function App() {
       model: chosenLiveModel,
       mode,
       streamScreen: settings.liveScreenVision,
+      fastReply: settings.fastReply,
       micDeviceId: settings.micDeviceId || undefined,
+      softVoice: settings.softVoice, voiceInterrupt: settings.voiceInterrupt,
       voiceFilter: settings.voiceFilter,
       echoGuard: settings.echoGuard,
       noiseGate: settings.noiseGate,

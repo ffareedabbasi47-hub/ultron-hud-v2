@@ -90,6 +90,8 @@ export interface GeminiSettings {
   liveScreenVision: boolean;
   cursorControl: boolean;
   voiceInterrupt: boolean;
+  softVoice: boolean;
+  fastReply: boolean;
   handsFreeVoice: boolean;
   voiceReplyTts: boolean;
   autoSkydive: boolean;

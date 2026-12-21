@@ -1,3 +1,4 @@
+import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
@@ -118,7 +119,7 @@ export class GeminiLiveEngine {
   private ws: WebSocket | null = null;
   private micStream: MediaStream | null = null;
   private micCtx: AudioContext | null = null;
-  private micNode: ScriptProcessorNode | null = null;
+  private micNode: ScriptProcessorNode | AudioWorkletNode | null = null;
   private micSink: GainNode | null = null;
   private playCtx: AudioContext | null = null;
   private reminder?: string;
@@ -145,6 +146,7 @@ export class GeminiLiveEngine {
   private lastAiTranscriptNorm = '';
   private lastAiTranscriptAt = 0;
   private options = {
+    softVoice: true, voiceInterrupt: true, fastReply: true,
     voiceFilter: true,
     echoGuard: true,
     noiseGate: 0.026,
@@ -163,8 +165,13 @@ export class GeminiLiveEngine {
     return this.paused;
   }
 
-  updateAudioOptions(opts: { voiceFilter?: boolean; echoGuard?: boolean; noiseGate?: number }) {
+  updateAudioOptions(opts: { softVoice?: boolean; voiceInterrupt?: boolean; voiceFilter?: boolean; echoGuard?: boolean; noiseGate?: number }) {
+    const changed = opts.softVoice !== undefined && opts.softVoice !== this.options.softVoice;
     this.options = { ...this.options, ...opts };
+    if (changed) {
+      const track = this.micStream?.getAudioTracks()[0];
+      if (track) void track.applyConstraints({ ...track.getConstraints(), noiseSuppression: !opts.softVoice }).catch(() => {});
+    }
   }
 
   setPaused(nextPaused: boolean) {
@@ -185,6 +192,7 @@ export class GeminiLiveEngine {
     mode: 'guide' | 'act';
     streamScreen: boolean;
     micDeviceId?: string;
+    softVoice?: boolean; voiceInterrupt?: boolean; fastReply?: boolean;
     voiceFilter?: boolean;
     echoGuard?: boolean;
     noiseGate?: number;
@@ -197,6 +205,7 @@ export class GeminiLiveEngine {
     }
 
     this.options = {
+      softVoice: params.softVoice ?? true, voiceInterrupt: params.voiceInterrupt ?? true, fastReply: params.fastReply ?? true,
       voiceFilter: params.voiceFilter ?? true,
       echoGuard: params.echoGuard ?? true,
       noiseGate: params.noiseGate ?? 0.012,
@@ -211,8 +220,7 @@ export class GeminiLiveEngine {
     this.callbacks.onState('connecting', 'Opening mic…');
 
     try {
-      // Use native hardware sampleRate with 'playback' latency hint (prevents Windows WASAPI 24kHz crackle/stutter!)
-      this.playCtx = new AudioContext({ latencyHint: 'playback' });
+      this.playCtx = new AudioContext({ latencyHint: 'interactive' });
       await this.playCtx.resume();
       this.nextPlayTime = this.playCtx.currentTime;
     } catch {
@@ -223,14 +231,15 @@ export class GeminiLiveEngine {
     try {
       const audioConstraint: MediaTrackConstraints = {
         echoCancellation: true,
-        noiseSuppression: true,
+        noiseSuppression: !this.options.softVoice,
         autoGainControl: true,
         channelCount: 1,
         ...(params.micDeviceId ? { deviceId: { exact: params.micDeviceId } } : {}),
       };
       this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
-      // ALWAYS use default hardware AudioContext sample rate (e.g. 48kHz) — forcing 16kHz can return silent zeroes on Windows WASAPI!
-      this.micCtx = new AudioContext();
+      // Let the audio engine resample continuously before 16 ms framing.
+      try { this.micCtx = new AudioContext({ sampleRate: 16000, latencyHint: 'interactive' }); }
+      catch { this.micCtx = new AudioContext({ latencyHint: 'interactive' }); }
       await this.micCtx.resume();
     } catch (err) {
       this.cleanupMedia();
@@ -279,7 +288,7 @@ export class GeminiLiveEngine {
                 {
                   text: `Tu ULTRON hai. Tujhe Fardeen ne banaya hai.
 ${liveContextLine}
-Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Sirf exact bole hue words samajh — hallucinate mat kar!
+Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
 ${dostStyle()}
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
@@ -303,13 +312,7 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
               ],
             },
             realtimeInputConfig: {
-              automaticActivityDetection: {
-                disabled: false,
-                startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-                endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                prefixPaddingMs: 220,
-                silenceDurationMs: 650,
-              },
+              automaticActivityDetection: detection(this.options.fastReply),
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
               name: 'requested_roast',
@@ -335,7 +338,8 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
 
         if (msg.setupComplete) {
           this.setupDone = true;
-          this.attachMicPump();
+          await this.attachMicPump();
+          if (this.ws !== ws) return;
           if (params.streamScreen && window.ultronNative?.captureScreen) {
             this.startScreenStreaming();
           }
@@ -400,11 +404,6 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
           for (const part of parts) {
             const inline = part.inlineData as { mimeType?: string; data?: string } | undefined;
             if (inline?.data && inline.mimeType?.startsWith('audio/pcm')) {
-              if (this.awaitingFirstAudio && this.lastUserSpeechAt > 0) {
-                const ttfa = Math.round(performance.now() - this.lastUserSpeechAt);
-                if (ttfa > 20 && ttfa < 10000) this.callbacks.onLatency(ttfa);
-                this.awaitingFirstAudio = false;
-              }
               this.enqueuePcm24(inline.data);
               this.callbacks.onState('speaking', 'SPEAKING');
             }
@@ -515,22 +514,18 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
     };
   }
 
-  private attachMicPump() {
+  private async attachMicPump() {
     if (!this.micStream || !this.micCtx) return;
     if (this.micCtx.state === 'suspended') this.micCtx.resume().catch(() => {});
 
-    // Native 16kHz WebAudio stream + adaptive LINEAR whisper-safe gain (ZERO tanh fuzz, ZERO noise amplification!)
-    const src = this.micCtx.createMediaStreamSource(this.micStream);
-    const bufSize = this.micCtx.sampleRate <= 24000 ? 1024 : 2048;
-    const node = this.micCtx.createScriptProcessor(bufSize, 1, 1);
-    const sink = this.micCtx.createGain();
+    const ctx = this.micCtx;
+    const src = ctx.createMediaStreamSource(this.micStream);
+    const sink = ctx.createGain();
     sink.gain.value = 0;
-    this.micNode = node;
     this.micSink = sink;
-
-    let smoothGain = 1.0;
-
-    node.onaudioprocess = (ev) => {
+    const leveler = new MicLeveler();
+    const pump = (raw: Float32Array) => {
+      if (this.micCtx !== ctx) return;
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupDone) return;
       if (this.paused) {
         this.callbacks.onAudioLevel(0, 'mic');
@@ -538,41 +533,18 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
       }
       if (this.micCtx?.state === 'suspended') this.micCtx.resume().catch(() => {});
 
-      const raw = ev.inputBuffer.getChannelData(0);
-      // Mute ONLY while speaker buffers are actually playing (+ 360ms tail) — never lock out user's voice!
       const aiActive = this.extraPlaying || this.playSources.length > 0 || performance.now() < this.aiSpeakingUntil;
-
-      // Measure raw RMS & peak to compute distortion-free linear gain
-      let rawSum = 0;
-      let peak = 0;
-      for (let i = 0; i < raw.length; i++) {
-        const s = Math.abs(raw[i]);
-        rawSum += raw[i] * raw[i];
-        if (s > peak) peak = s;
-      }
-      const rawRms = Math.sqrt(rawSum / raw.length);
-
-      // Gentle linear whisper-safe gain (NO Math.tanh distortion, keeps silent room noise untouched)
-      let targetGain = 1.0;
-      if (rawRms >= 0.002 && rawRms < 0.09) {
-        targetGain = Math.min(3.5, 0.12 / rawRms);
-      }
-      if (peak > 0.001) {
-        targetGain = Math.min(targetGain, 0.88 / peak);
-      }
-      targetGain = Math.max(1.0, targetGain);
-      smoothGain += (targetGain - smoothGain) * (targetGain < smoothGain ? 0.45 : 0.18);
-
-      const { b64, bytes, rms } = encodePcm16Base64(raw, this.micCtx!.sampleRate, smoothGain, aiActive);
+      const frame = leveler.process(raw, this.options.softVoice, aiActive, this.options.voiceInterrupt);
+      const { b64, bytes, rms } = encodePcm16Base64(raw, ctx.sampleRate, frame.gain, frame.muted);
       // Throttle React meter updates to ~12 FPS so SwiftShader CPU rendering never starves audio!
       const nowMs = performance.now();
       if (nowMs - this.lastMicLevelAt >= 85) {
         this.lastMicLevelAt = nowMs;
-        const level = aiActive ? 0 : Math.min(1, rms * 8.0);
+        const level = frame.muted ? 0 : Math.min(1, rms * 8.0);
         this.callbacks.onAudioLevel(level, 'mic');
       }
 
-      if (!aiActive && rawRms > 0.0035) {
+      if (frame.speaking && !aiActive) {
         this.lastUserSpeechAt = performance.now();
         this.awaitingFirstAudio = true;
       }
@@ -590,7 +562,32 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
       );
     };
 
-    src.connect(node);
+    let node: AudioWorkletNode | ScriptProcessorNode;
+    try {
+      if (!ctx.audioWorklet || ctx.sampleRate !== 16000) throw new Error('Use compatibility input');
+      const url = URL.createObjectURL(new Blob([captureProcessor], {type:'text/javascript'}));
+      try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+      if (this.micCtx !== ctx) return;
+      const worklet = new AudioWorkletNode(ctx, 'ultron-mic', {channelCount:1, channelCountMode:'explicit'});
+      worklet.port.onmessage = event => pump(event.data);
+      node = worklet;
+    } catch {
+      if (this.micCtx !== ctx) return;
+      const compat = ctx.createScriptProcessor(ctx.sampleRate <= 24000 ? 256 : 1024, 1, 1);
+      compat.onaudioprocess = event => pump(event.inputBuffer.getChannelData(0));
+      node = compat;
+    }
+    this.micNode = node;
+    const high = ctx.createBiquadFilter();
+    high.type = 'highpass';
+    high.frequency.value = 75;
+    src.connect(high);
+    if (ctx.sampleRate > 16000) {
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = 7200;
+      high.connect(low).connect(node);
+    } else high.connect(node);
     node.connect(sink);
     sink.connect(this.micCtx.destination);
 
@@ -708,13 +705,18 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
     src.buffer = audioBuf;
     src.connect(this.playCtx.destination);
 
-    // 180ms smooth jitter pre-buffer whenever queue drains (fixes choppy/stuttering Wi-Fi audio!)
-    const startAt = isFreshStart ? now + 0.18 : this.nextPlayTime;
+    const lead = this.options.fastReply ? (this.playSources.length ? 0.085 : 0.04) : 0.12;
+    const startAt = isFreshStart ? now + lead : this.nextPlayTime;
     src.start(startAt);
+    if (this.awaitingFirstAudio && this.lastUserSpeechAt > 0) {
+      const output = (this.playCtx.outputLatency || 0) + (this.playCtx.baseLatency || 0);
+      const elapsed = nowPerf - this.lastUserSpeechAt + (startAt - now + output) * 1000;
+      this.callbacks.onLatency(Math.round(elapsed));
+      this.awaitingFirstAudio = false;
+    }
     this.nextPlayTime = startAt + audioBuf.duration;
 
-    // 360ms echo tail prevents laptop speaker echo from triggering Gemini's self-barge-in mid-word!
-    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 360;
+    const remainingMs = Math.max(0, (this.nextPlayTime - now) * 1000) + 80;
     this.aiSpeakingUntil = Math.max(this.aiSpeakingUntil, nowPerf + remainingMs);
 
     this.playSources.push(src);
@@ -802,6 +804,7 @@ Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bol
     this.aiSpeakingUntil = 0;
     this.clearAudioQueue();
     try {
+      if (this.micNode && 'port' in this.micNode) this.micNode.port.close();
       this.micNode?.disconnect();
       this.micSink?.disconnect();
     } catch {

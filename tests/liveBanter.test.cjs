@@ -65,3 +65,18 @@ test('missing key and connection error never use Windows speech',()=>{
   stopSpeaking();
   assert.deepEqual([errors,ends],[2,2]);
 });
+test('first scheduled response includes the playback lead and device estimates',()=>{
+  let timing;
+  const engine = new GeminiLiveEngine({onAudioLevel(){},onLatency(ms){timing=ms}});
+  engine.playCtx = new AudioContext();
+  engine.playCtx.outputLatency = 0.012;
+  engine.playCtx.baseLatency = 0.005;
+  engine.awaitingFirstAudio = true;
+  engine.lastUserSpeechAt = performance.now();
+  engine.enqueuePcm24('AAA=');
+  assert.ok(timing>=56 && timing<160);
+  assert.ok(Math.abs(engine.nextPlayTime-0.14)<0.00001);
+  engine.enqueuePcm24('AAA=');
+  assert.ok(Math.abs(engine.nextPlayTime-0.24)<0.00001);
+});
+
