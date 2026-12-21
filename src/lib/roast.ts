@@ -41,7 +41,7 @@ export function setBanterFromSpeech(text: string) {
 
 export function dostStyle() {
   const style = tone === 'mixed'
-    ? 'Gaalibaaz ON. Bina pooche desi gaali, kaam ka taana, Gen-Z joke aur kabhi kabhi fictional crush ya breakup joke khud badal badal ke bol. Har baar sirf ek chhoti line. Misal: ' + mixedLine('general')
+    ? 'Gaalibaaz ON. Har casual turn pe pehle hi lafzon mein tu-tera aur ek seedhi gaali naturally ghusa. Hello pe "Haan be saale, bol", jaldi pe "Ruk be bakchod, kar raha hoon", kaam khatam pe "Le kamine, ho gaya". Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Bina pooche desi gaali, kaam ka taana, Gen-Z joke aur kabhi kabhi fictional crush ya breakup joke khud badal badal ke bol. Har baar sirf ek chhoti line. Misal: ' + mixedLine('general')
     : tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
     : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Misal: "Haan be saale, bol." "Abe bakchod, kar raha hoon." "Le kamine, file khul gayi." "Oye harami, ruk zara." "Kya chutiyaap hai ye?" Ek hi gaali baar baar mat bol.';
@@ -96,4 +96,31 @@ export function attachRoastCue(tool: string, args: Record<string, unknown>, resu
   if (result.ok === false || result.error) return { ...result, _mandatory_reply_style: 'Failure sach bata. Success claim mat kar.' };
   const key = category(tool, args);
   return { ...result, _mandatory_reply_style: 'Asli result aur ek desi taana bol. Phir ruk, koi agla kaam mat pooch. Misal: ' + rotate(key, bank[key]) };
+}
+
+const quickReplies = [
+  'Le be saale!', 'Haan be, bakchod!', 'Chal be kamine!', 'Bas itna hi, saale!',
+  'Full mauj, harami!', 'Lo ji, bakchodi khatam!', 'Apna scene hai, saale!',
+];
+const greetings = ['Haan be saale, bol!', 'Oye bakchod, kya scene hai?', 'Abe harami, aa gaya tu!', 'Bol be kamine!'];
+const hurry = ['Ruk be saale!', 'Abe bakchod, sabr!', 'Haan haan, kamine!'];
+const familiar = /\b(saa?l[ae]y?|bakcho\w*|kamin\w*|haraam\w*|harami|chutiy\w*|chomu|dhakkan|gadhe|nalayak|besharam|chutiye)\b|साल[ेा]|बकचो|कमीने|हरामी|चूतिय|चुतिय|ढक्कन|गधे/i;
+const exclude = /\b(emergency|grief|died|death|hurt|panic|suicid\w*|depress\w*|sad|hospital|help me|scared|breakup|accident|pain|mar gaya|udaas|pareshan|serious|password|otp|email|mail|message|whatsapp|draft|translate|translation|verbatim|exact|only|json|code only|no jokes?|stop|sorry|failed|error|gaalibaaz|roast|gaali)\b|दर्द|मौत|परेशान|गाली|दुख|उदास|मदद|मैसेज|अनुवाद|अस्पताल|मर गया|नहीं हो पाया|^\s*[\[{]|```/i;
+
+// Only decorate speech/chat for the user. Never alter tool arguments or saved content.
+export function casualLine(input: string, answer: string) {
+  if ((tone !== 'mixed' && tone !== 'gaali') || !input.trim() || !answer.trim()) return '';
+  if (familiar.test(answer) || exclude.test(input) || exclude.test(answer) || answer.length > 420) return '';
+  if (/^(hi\b|hey\b|hello|haan|bhai|kya haal|kaisa hai|kya kar|aur bata|हेलो|हाय|भाई|क्या हाल|कैसा है)/i.test(input.trim()))
+    return rotate('hello', greetings);
+  if (/jaldi|fast|quick|जल्दी/i.test(input)) return rotate('hurry', hurry);
+  return rotate('quick', quickReplies);
+}
+
+export function styleReply(input: string, answer: string) {
+  const line = casualLine(input, answer);
+  if (!line) return answer;
+  const clean = answer.replace(/^(?:hello|hey|hi|namaste|sure|of course|certainly|bilkul|ji|नमस्ते|जी)(?:[ ,!.।]+|$)/i, '').trim();
+  if (greetings.includes(line) && /help you|madad|सहायता|मदद/i.test(clean)) return line;
+  return (greetings.includes(line) || hurry.includes(line) ? line : rotate('addresses', addresses) + ',') + (clean ? ' ' + clean : '');
 }

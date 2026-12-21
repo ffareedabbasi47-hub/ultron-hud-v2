@@ -1,4 +1,4 @@
-import { setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
+import { styleReply, setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type {
@@ -590,7 +590,7 @@ export default function App() {
         const target = prompt.replace(/^open\s+/i, '').trim();
         triggerAutoSkydive(`OPENING ${target.toUpperCase()}`);
         const r = await window.ultronNative.pcExec('open_app', { target });
-        const reply = r.ok ? `Haan bhai, ${target} khol diya.` : `${target} nahi khul paya.`;
+        const reply = r.ok ? styleReply(prompt, `${target} khol diya.`) : `${target} nahi khul paya.`;
         setMessages((prev) => [...prev, { id: `o-${Date.now()}`, role: 'ultron', text: reply, timestamp: nowStamp(), mode }]);
         speak(reply);
         return;
@@ -646,14 +646,15 @@ export default function App() {
           },
         });
 
+        const displayReply = styleReply(prompt, res.reply);
         recentChat.current = [...recentChat.current, { prompt: prompt.slice(0, 1500), reply: res.reply.slice(0, 1500) }].slice(-3);
         setApiConnected(true);
         if (res.latencyMs > 0 && res.latencyMs < 15000) {
           setLatencyMs(res.latencyMs);
         }
-        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'ultron', text: res.reply, timestamp: nowStamp(), mode }]);
+        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'ultron', text: displayReply, timestamp: nowStamp(), mode }]);
         sfx.stepDone();
-        speak(res.reply);
+        speak(displayReply);
       } catch (err) {
         setMessages((prev) => [
           ...prev,

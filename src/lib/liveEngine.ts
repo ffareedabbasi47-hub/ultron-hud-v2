@@ -1,6 +1,7 @@
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
-import { requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { speakOutLoud, stopSpeaking } from './voice';
+import { casualLine, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -136,6 +137,9 @@ export class GeminiLiveEngine {
   private micNode: ScriptProcessorNode | null = null;
   private micSink: GainNode | null = null;
   private playCtx: AudioContext | null = null;
+  private extraTurn?: { input: string; answer: string };
+  private extraTimer?: number;
+  private typedInput = '';
   private playSources: AudioBufferSourceNode[] = [];
   private nextPlayTime = 0;
   private screenTimer: number | null = null;
@@ -336,6 +340,7 @@ Rules:
       );
     };
 
+    let answer = '';
     let utterance = '';
     let usedTool = false;
     ws.onmessage = async (event) => {
@@ -362,10 +367,15 @@ Rules:
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
           }
           if (sc.interrupted) {
+            answer = '';
             utterance = '';
             usedTool = false;
           }
-          if (sc.inputTranscription?.text) utterance += String(sc.inputTranscription.text);
+          if (sc.inputTranscription?.text) {
+            this.cancelExtra();
+            utterance += String(sc.inputTranscription.text);
+          }
+          const turnInput = utterance || this.typedInput;
           const action = voiceCommand(utterance);
           if (action === 'sleep' && (sc.inputTranscription?.finished || sc.turnComplete || sc.modelTurn)) {
             this.callbacks.onSleepRequested?.();
@@ -392,6 +402,7 @@ Rules:
           }
           if (sc.outputTranscription?.text) {
             const rawTxt = String(sc.outputTranscription.text);
+            answer += rawTxt;
             const norm = rawTxt.trim().toLowerCase().replace(/\s+/g, ' ');
             const nowMs = Date.now();
             // Suppress exact duplicate AI transcript replays within 6s
@@ -414,8 +425,16 @@ Rules:
               this.callbacks.onState('speaking', 'SPEAKING');
             }
           }
-          if (sc.turnComplete && !this.paused) {
-            this.callbacks.onState('listening', 'LISTENING');
+          if (sc.turnComplete) {
+            if (!sc.interrupted && !this.paused && answer && turnInput) {
+              this.extraTurn = { input: turnInput, answer };
+            }
+            answer = '';
+            this.typedInput = '';
+            if (!this.paused) {
+              this.callbacks.onState('listening', 'LISTENING');
+              this.playExtra();
+            }
           }
         }
 
@@ -537,7 +556,7 @@ Rules:
 
       const raw = ev.inputBuffer.getChannelData(0);
       // Mute ONLY while speaker buffers are actually playing (+ 360ms tail) — never lock out user's voice!
-      const aiActive = this.playSources.length > 0 || performance.now() < this.aiSpeakingUntil;
+      const aiActive = this.extraTimer !== undefined || this.playSources.length > 0 || performance.now() < this.aiSpeakingUntil;
 
       // Measure raw RMS & peak to compute distortion-free linear gain
       let rawSum = 0;
@@ -614,6 +633,7 @@ Rules:
         },
       })
     );
+    this.typedInput = clean;
     this.callbacks.onTranscript('user', clean);
     return true;
   }
@@ -677,6 +697,7 @@ Rules:
   }
 
   private enqueuePcm24(base64: string) {
+    this.cancelExtra();
     if (!this.playCtx) return;
     if (this.playCtx.state === 'suspended') this.playCtx.resume().catch(() => {});
     const samples = base64ToFloat32Pcm24(base64);
@@ -718,12 +739,45 @@ Rules:
     this.playSources.push(src);
     src.onended = () => {
       this.playSources = this.playSources.filter((s) => s !== src);
-      if (this.playSources.length === 0) this.callbacks.onAudioLevel(0, 'ai');
+      if (this.playSources.length === 0) {
+        this.callbacks.onAudioLevel(0, 'ai');
+        this.playExtra();
+      }
     };
     void this.lastUnderrunAt;
   }
 
+  private cancelExtra() {
+    this.extraTurn = undefined;
+    if (this.extraTimer === undefined) return;
+    window.clearTimeout(this.extraTimer);
+    this.extraTimer = undefined;
+    stopSpeaking();
+  }
+
+  private playExtra() {
+    if (!this.extraTurn || this.playSources.length || this.paused || !this.ws) return;
+    const { input, answer } = this.extraTurn;
+    this.extraTurn = undefined;
+    const line = casualLine(input, answer);
+    if (!line) return;
+    const finish = () => {
+      if (this.extraTimer !== timer) return;
+      window.clearTimeout(timer);
+      this.extraTimer = undefined;
+      this.aiSpeakingUntil = performance.now() + 220;
+      if (!this.paused && this.ws) this.callbacks.onState('listening', 'LISTENING');
+    };
+    const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, 4000);
+    this.extraTimer = timer;
+    this.callbacks.onTranscript('ultron', ' ' + line);
+    this.callbacks.onState('speaking', 'SPEAKING');
+    speakOutLoud(line, { onEnd: finish });
+  }
+
   private clearAudioQueue() {
+    this.cancelExtra();
+    this.typedInput = '';
     for (const s of this.playSources) {
       try {
         s.stop();

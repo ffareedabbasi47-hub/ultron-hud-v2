@@ -17,7 +17,7 @@ test('office tasks rotate contextual jokes and finish without a follow-up', () =
   const cue = () => attachRoastCue('office_edit_word', {}, {ok:true})._mandatory_reply_style;
   const first = cue();
   assert.match(first, /agla kaam mat pooch/);
-  assert.match(first, /report|font/);
+  assert.ok(bank.office_word.some(line => first.endsWith(line)));
   assert.notEqual(first, cue());
 });
 import {bank, crushJokes} from '../src/lib/banterBank.ts';
@@ -61,3 +61,17 @@ test('Gaalibaaz automatically mixes all banks and switches back to plain', () =>
   assert.deepEqual(attachRoastCue('open_app', {}, {ok:true}), {ok:true});
   assert.equal(setBanterFromSpeech('गालीबाज ऑन'), 'mixed');
 });
+import {casualLine, styleReply} from '../src/lib/roast.ts';
+test('plain chat gets slang without double roasting or changing a requested draft', () => {
+  setTone('mixed');
+  assert.notEqual(styleReply('hello', 'Hello! How can I help you?'), 'Hello! How can I help you?');
+  assert.match(styleReply('chrome khol', 'Chrome khul gaya.'), /, Chrome khul gaya\.$/);
+  assert.equal(casualLine('hello', 'Haan be saale, bol.'), '');
+  assert.equal(casualLine('hello', 'हाँ साले बोल'), '');
+  assert.equal(casualLine('email draft kar', 'Dear Sir'), '');
+  assert.equal(casualLine('I am sad', 'Talk to me'), '');
+  assert.equal(casualLine('kuch bol', 'Error: failed'), '');
+  setTone('off');
+  assert.equal(styleReply('hello', 'Hello.'), 'Hello.');
+});
+
