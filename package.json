@@ -1,7 +1,7 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.8.4",
+  "version": "6.8.5",
   "description": "ULTRON v6.8.2 — Smooth 130ms Audio Jitter Buffer (Zero Stutter + Hardware Playback Rate + Throttled Meters) & Savage Gen-Z Desi Roast Persona",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",

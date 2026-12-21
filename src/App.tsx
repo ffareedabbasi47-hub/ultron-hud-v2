@@ -1,3 +1,4 @@
+import { taskTaunt, setBanterFromSpeech } from './lib/roast';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type {
@@ -130,6 +131,7 @@ export default function App() {
       }
     });
   }, []);
+  const voiceBanterText = useRef('');
   const pushToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
@@ -412,6 +414,8 @@ export default function App() {
         }
       },
       onTranscript: (role, text) => {
+        voiceBanterText.current = role === 'user' ? (voiceBanterText.current + text).slice(-80) : '';
+        if (role === 'user') setBanterFromSpeech(voiceBanterText.current);
         if (!text.trim()) return;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
@@ -450,6 +454,8 @@ export default function App() {
         pushToast('ULTRON so gaya — GOOD NIGHT!');
       },
       onToolStep: (step) => {
+        const taunt = !step.result && taskTaunt(step.tool, step.args);
+        if (taunt) pushToast(taunt);
         setSteps((prev) => {
           if (!step.result) {
             return [
@@ -562,6 +568,7 @@ export default function App() {
       }
 
       if (busy) return;
+      setBanterFromSpeech(prompt);
       setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: prompt, timestamp: nowStamp(), mode }]);
 
       if (!apiKey.trim() && window.ultronNative?.pcExec && /^open\s+(.+)/i.test(prompt)) {
@@ -600,6 +607,8 @@ export default function App() {
           screenDataUrl: freshFrame,
           shouldAbort: () => abortAgentRef.current,
           onToolStep: (step) => {
+            const taunt = !step.result && taskTaunt(step.tool, step.args);
+            if (taunt) pushToast(taunt);
             if (!step.result && ['open_app', 'focus_window', 'play_video', 'whatsapp_action', 'email_assistant', 'daily_brief', 'alarm_reminder', 'schedule_meeting', 'get_weather_location', 'click_at', 'click_element', 'ui_elements', 'windows_setting', 'type_text', 'highlight_on_screen', 'capture_screen', 'office_word', 'office_excel', 'office_powerpoint', 'office_edit_word', 'office_edit_excel', 'office_edit_ppt', 'office_outlook', 'connector_exec', 'manage_file', 'run_command'].includes(step.tool)) {
               triggerAutoSkydive(`ULTRON • ${step.tool.toUpperCase()}`);
             }

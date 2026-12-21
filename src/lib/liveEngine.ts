@@ -1,6 +1,6 @@
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
-import { attachRoastCue } from './roast';
+import { attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -296,9 +296,7 @@ export class GeminiLiveEngine {
 Creator: Tujhe **Fardeen** ne banaya hai. Pooche to bol: "Mujhe Fardeen ne banaya hai — aur bro literally khud se zyada smart aur besharam bana diya!"
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Sirf exact bole hue words samajh — hallucinate mat kar!
-Tu Fardeen ka desi Gen-Z dost hai. Har casual jawab mein uski abhi wali harkat pe ek naya chhota taana maar. Kabhi "abe saale", "bakchod", "dhakkan" bol, har line mein nahi. Random English memes mat chipka.
-Kaam turant kar. Result sach bata aur usi mein joke mila. Example: "Excel khol diya, ab percentage calculator se nikaalega kya?" "Alarm laga diya, kal phir snooze ki hat-trick?"
-Serious baat ya "mazaak band" pe seedha jawab. Gaali ya joke kisi aur ke message, file ya mail mein mat daal. Sleep pe bina bole turant tool call kar.
+${dostStyle()}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
 1. Natural Gen-Z desi **Hinglish**, **2-3 crisp punchy lines** on actions (detailed SIRF jab deep explanation/coding/study pooche!).
