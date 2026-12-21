@@ -1399,9 +1399,9 @@ app.whenReady().then(() => {
   assistant.startScheduler();
   // Warm up location + weather cache in background right on boot!
   setTimeout(() => assistant?.getWeatherAndLocation({}).catch(() => {}), 1800);
-  // Auto-check GitHub Releases 5s after launch & every 2 hours (auto-downloads silently!)
+  // Auto-check GitHub Releases 5s after launch & every 15 minutes (auto-downloads silently!)
   setTimeout(() => updater?.checkAndAutoDownload(false), 5000);
-  setInterval(() => updater?.checkAndAutoDownload(false), 2 * 60 * 60 * 1000);
+  setInterval(() => updater?.checkAndAutoDownload(false), 15 * 60 * 1000);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

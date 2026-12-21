@@ -207,22 +207,76 @@ function createAutoUpdater({ app, getMainWindow, logLine }) {
       return { ok: false, error: 'Installer not found' };
     }
     try {
-      logLine?.(`AutoUpdater: launching clean trampoline update ${state.installerPath}`);
-      const safeInst = state.installerPath.replace(/'/g, "''");
-      const safeExe = process.execPath.replace(/'/g, "''");
-      // Wait for ULTRON.exe to FULLY exit before running NSIS /S, then relaunch automatically!
-      const psCmd = `Start-Sleep -Seconds 2; Start-Process -FilePath '${safeInst}' -ArgumentList '/S' -Wait; Start-Sleep -Milliseconds 600; if (Test-Path '${safeExe}') { Start-Process -FilePath '${safeExe}' }`;
+      const instPath = state.installerPath;
+      const exePath = process.execPath;
+      const installDir = path.dirname(exePath);
+      const logPath = path.join(app.getPath('userData'), 'ultron.log');
+      const scriptPath = path.join(os.tmpdir(), 'ultron-auto-update', 'apply-update.ps1');
+      fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
+
+      const esc = (s) => String(s || '').replace(/'/g, "''");
+      // Dedicated .ps1 trampoline: waits for ALL ULTRON processes & stale setups to exit,
+      // passes explicit /S /D=<installDir> (unquoted last arg per NSIS spec!), logs exit code,
+      // verifies install, cleans old cached setups, and relaunches the updated ULTRON.exe!
+      const psScript = [
+        `$ErrorActionPreference = 'Continue'`,
+        `$log = '${esc(logPath)}'`,
+        `function L($m) { try { Add-Content -Path $log -Value ("[" + (Get-Date).ToUniversalTime().ToString("o") + "] UPDATER_PS: " + $m) -Encoding UTF8 } catch {} }`,
+        `$inst = '${esc(instPath)}'`,
+        `$exe = '${esc(exePath)}'`,
+        `$dir = '${esc(installDir)}'`,
+        `$targetPid = ${process.pid}`,
+        `L "start inst=$inst dir=$dir pid=$targetPid"`,
+        `# 1) Wait for main + child ULTRON processes to exit cleanly`,
+        `for ($i = 0; $i -lt 20; $i++) {`,
+        `  $alive = @(Get-Process -Name 'ULTRON' -ErrorAction SilentlyContinue)`,
+        `  if ($alive.Count -eq 0) { break }`,
+        `  if ($i -eq 8) { L "force-stopping $($alive.Count) lingering ULTRON procs"; $alive | Stop-Process -Force -ErrorAction SilentlyContinue }`,
+        `  Start-Sleep -Milliseconds 500`,
+        `}`,
+        `# 2) Clear any stale hung ULTRON-*-Setup installers from earlier runs`,
+        `$oldSetups = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^ULTRON-.*-Setup' })`,
+        `if ($oldSetups.Count -gt 0) { L "stopping $($oldSetups.Count) stale setup procs"; $oldSetups | Stop-Process -Force -ErrorAction SilentlyContinue }`,
+        `Start-Sleep -Milliseconds 1500`,
+        `# 3) Run NSIS silently with explicit /D=$dir (MUST be unquoted and last arg for NSIS!)`,
+        `$argStr = "/S /D=$dir"`,
+        `L "launching installer args=$argStr"`,
+        `$p = Start-Process -FilePath $inst -ArgumentList $argStr -Wait -PassThru`,
+        `$code = if ($p) { $p.ExitCode } else { -1 }`,
+        `L "installer finished exitCode=$code"`,
+        `if ($code -ne 0) {`,
+        `  Start-Sleep -Seconds 2`,
+        `  L "retrying installer once"`,
+        `  $p = Start-Process -FilePath $inst -ArgumentList $argStr -Wait -PassThru`,
+        `  $code = if ($p) { $p.ExitCode } else { -1 }`,
+        `  L "retry finished exitCode=$code"`,
+        `}`,
+        `Start-Sleep -Milliseconds 800`,
+        `if ($code -eq 0) {`,
+        `  Get-ChildItem (Split-Path $inst -Parent) -Filter 'ULTRON-*-Setup.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue`,
+        `}`,
+        `if (Test-Path $exe) {`,
+        `  L "relaunching $exe"`,
+        `  Start-Process -FilePath $exe`,
+        `} else {`,
+        `  L "ERROR exe missing at $exe"`,
+        `}`,
+      ].join('\r\n');
+
+      fs.writeFileSync(scriptPath, '\uFEFF' + psScript, 'utf8');
+      logLine?.(`AutoUpdater: launching ps1 trampoline ${scriptPath} -> ${installDir}`);
       const child = spawn(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
         { detached: true, stdio: 'ignore', windowsHide: true }
       );
       child.unref();
       setTimeout(() => {
         app.exit(0);
-      }, 200);
+      }, 250);
       return { ok: true };
     } catch (err) {
+      logLine?.(`AutoUpdater installNow err: ${err.message}`);
       return { ok: false, error: err.message };
     }
   }

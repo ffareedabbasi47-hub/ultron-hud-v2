@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.7.0",
-  "description": "ULTRON v6.7.0 — Real Settings Toggles (Wi-Fi/BT/Core Audio), Full File Manager, Alarms/Reminders/Meetings, Zero-Key Location & Weather, Smarter UIA & Witty Movie-Ultron Dost Persona",
+  "version": "6.7.1",
+  "description": "ULTRON v6.7.1 — Bulletproof .ps1 Auto-Updater Trampoline (Wait-All-Procs + Explicit /S /D= + Stale Setup Cleanup + 15-min Auto-Check)",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {
