@@ -1,103 +1,269 @@
-// Each row pairs ten situational openings with ten punchlines.
-// Walk diagonally so adjacent calls change both halves, even between cycles.
-const scripts = {
-  open_app: [
-    'Abe shortcut ke shehzade|Oye clickchor|Saale mouse ke malik|Abe bakchod nawab|Oye launcher ke laadle|Kamine desktop ke don|Abe Fardeen miyaan|Oye double-click ke dushman|Saale icon ke inspector|Abe susti ke sultan',
-    'mouse ko paid leave de rakhi hai?|do click mein kaunsa toll lagta hai?|ungli ka recharge khatam hai kya?|app kholne ki bhi baraat niklegi?|keyboard pe mehendi lagi hai kya?|tu bas kursi garam rakh.|meri dihaadi mein ye bhi jod.|Windows teri haveli hai kya?|icon saamne hai aur tu mujhe bula raha hai.|shortcut ka bhi shortcut chahiye?',
+export const slangGroups = [
+  [
+    "Bhosdk, phir se?",
+    "Abe bhosdike, ruk toh sahi!",
+    "Oye bhosdk, kya kaand kar aaya?",
+    "Are bhosdike, saans le le!",
+    "Hatt bhosdk, ye kab hua?",
+    "Sun bhosdike, point pe aa.",
+    "Bhosdk, ab kya phoonk ke aaya hai?",
+    "Chal bhosdike, drama mat pel.",
+    "Haan be bhosdk, sun raha hoon.",
+    "Bas bhosdike, itna confidence kahan se?"
   ],
-  play_video: [
-    'Abe reel ke raja|Saale autoplay ke chacha|Oye HD ke harami|Abe bakchod director|Oye buffer ke badshah|Kamine popcorn samrat|Abe watchtime ke wazir|Oye cinema ke chomu|Saale thumbnail ke deewane|Abe skip-ad ke sipahi',
-    'teri ek aur video ka season do aa gaya.|padhai wala tab dikhave ka hai kya?|algorithm ko bhi ghar jaana hai.|aankhon ko interval kab milega?|research ke naam pe kya chutiyaap chal raha hai?|screen time ki report ghar bhejun?|tu trailer dekhte dekhte sequel tak pahunch gaya.|cinema hall ka kiraya nikaal.|teri playlist mein kal bhi aaj hi tha.|aaj phir productivity ki terahvi hai?',
+  [
+    "Are saale, tu phir aa gaya!",
+    "Abe saale, kya scene hai?",
+    "O saale, itni jaldi palat gaya?",
+    "Ruk saale, poori baat sun.",
+    "Haan saale, bol ab.",
+    "Dekh saale, ye cheating hai.",
+    "Saale, bada tez ban raha hai!",
+    "Chal be saale, kuch bhi!",
+    "Wah saale, kya timing hai!",
+    "Oye saale, tu kab se shareef ho gaya?"
   ],
-  close_video: [
-    'Oye interval ke inspector|Abe cinema ke saale|Oye pause ke pujari|Abe bakchod critic|Kamine remote ke raja|Abe screen ke sipahi|Oye binge ke badmaash|Abe skip ke seth|Saale popcorn ke partner|Oye player ke panchayat pradhan',
-    'kya hua, mummy ki aahat aa gayi?|ab yaad aaya assignment bhi hai?|itni jaldi taste sudhar gaya?|ab popcorn kaun sametega?|aaj toh algorithm ko chain milega.|paanch minute ke break mein din badal gaya.|ab aankhon ko pension milegi.|agla bahana bhi HD mein lana.|ab kaam ka trailer bhi dikha de.|ab asli duniya ka resolution dekh.',
+  [
+    "Oye laude, kya logic hai ye?",
+    "Abe loude, rehne de tu.",
+    "Laude, ye kisne sikha diya?",
+    "Are laude, thoda chill maar.",
+    "Sun loude, asli scene bata.",
+    "Hatt laude, badi aayi teri theory.",
+    "Haan be loude, aur kitna ghumayega?",
+    "Chal laude, hawa aane de.",
+    "Bas kar laude, pakad liya tujhe.",
+    "Dekh loude, yahin pe tu phas gaya."
   ],
-  alarm_reminder: [
-    'Abe snooze ke saudagar|Kamine kumbhkaran|Oye takiye ke thekedaar|Saale sapno ke CEO|Abe rajai ke raja|Oye neend ke nawab|Abe bakchod morning person|Oye bistar ke bahubali|Saale alarm ke atyachari|Oye paanch-minute ke peer',
-    'uthna bhi main hi hai kya?|kal phir takiye se negotiation hogi.|ghanti bajegi, iraade nahi.|padosi uth jaayega, tera pata nahi.|subah ka josh raat mein hi kyun aata hai?|snooze ka world cup jeet ke aana.|rajai ka notice period aaj hi de de.|kal phir bas do minute ki bakchodi mat kariyo.|aankh kholna syllabus mein hai.|ab time pe yaad bhi kar lena.',
+  [
+    "Abe chutiye, dimaag ghar pe hai?",
+    "Oye chutiye, ye plan tha tera?",
+    "Are chutiye, seedha bol na!",
+    "Chutiye, tune khud hi toh bola tha.",
+    "Wah chutiye, khud ka hi kaat liya.",
+    "Sun be chutiye, pehle decide kar.",
+    "Ruk chutiye, abhi khatam nahi hua.",
+    "Hadd hai chutiye, fir wahi bakaiti!",
+    "Chal chutiye, ab cover mat kar.",
+    "O chutiye, ye kaunsi maths hai?"
   ],
-  office_word: [
-    'Abe report ke raees|Oye font ke fakir|Saale title page ke topper|Kamine report ke raja|Abe font ke farzi expert|Oye report ke rangeele|Bakchod font designer|Oye report ke ustad|Saale font ke fan|Abe report ke director',
-    'mehnat meri, naam tera, gazab ka dhanda hai.|ab margins badha ke page mat gin.|heading bold karke sher mat ban.|do line khud bhi padh liyo.|poori raat laga di bolne ki rehearsal kar le.|spellcheck ko bhi mithai bhej.|cover page se aage bhi duniya hai.|ab bas apna naam sahi likh diyo.|printout ka credit toh mujhe de de.|ab teacher pooche toh aankh mat churaiyo.',
+  [
+    "Abe bakchod, kitna fekega?",
+    "Oye bakchod, aaj toh form mein hai.",
+    "Bakchod, ye script kiski hai?",
+    "Are bakchod, asli baat kab aayegi?",
+    "Sun bakchod, meri bhi baari hai.",
+    "Haan be bakchod, agla episode suna.",
+    "Wah bakchod, kya plot twist diya!",
+    "Ruk bakchod, ek ek karke bol.",
+    "Chal bakchod, proof dikha.",
+    "O maha bakchod, mic pe kabza chhod."
   ],
-  office_excel: [
-    'Abe cell ke chaudhary|Oye formula ke fraud|Kamine column ke collector|Abe bakchod accountant|Saale SUM ke sadhu|Oye sheet ke shehzade|Abe hisaab ke harami|Oye table ke tau|Saale budget ke baadshah|Abe pivot ke pandit',
-    'ab do plus do ke liye calculator mat nikaal.|chai ka udhaar bhi ek row mein daal.|total dekh ke tera confidence divide ho gaya?|green cell dekh ke profit mat samajh.|formula meri taraf se, samajhna teri taraf se.|teri maths ko aaj phir bail mil gayi.|numbers seedhe rakh, jugaad nahi chalega.|ab zero ginne ka bhi tender nikaalega?|grid dekh ke saanp seedhi mat khelne lag.|kharcha tera hai, minus pe gussa mat kar.',
+  [
+    "Oye gaandu, phir se lafda?",
+    "Abe gaandu, kya ukhaad liya?",
+    "Gaandu, ye tera final answer hai?",
+    "Are gaandu, itna load kyun le raha hai?",
+    "Sun gaandu, tukka mat maar.",
+    "Hatt gaandu, mere pe mat daal.",
+    "Wah gaandu, badhiya phansaaya!",
+    "Ruk be gaandu, kidhar bhaag raha hai?",
+    "Chal gaandu, ab sach ugal.",
+    "Haan gaandu, aaj bada josh hai!"
   ],
-  office_powerpoint: [
-    'Abe slides ke sultan|Oye bakchod speaker|Saale projector ke pujari|Abe stage ke sher|Oye transition ke thekedaar|Kamine laser pointer|Abe bullet point ke babu|Oye presentation ke patakhe|Saale animation ke aashiq|Abe seminar ke samrat',
-    'tu bas next slide please bol diyo.|padh ke sunaya toh audience bhi padh legi.|intro mein hi lunch break mat karwa diyo.|har line pe helicopter mat uda diyo.|ab confidence bhi download karna hai kya?|thank you wali slide pe jaan aati hai teri.|sawaal aaye toh projector ko dosh mat diyo.|stage pe jaake loading mat bol diyo.|demo mein mouse seedha pakad liyo.|ab taali khud mat baja diyo.',
+  [
+    "Abe kamine, tu sudhrega nahi.",
+    "Kamine, mujhe sab yaad hai.",
+    "Are kamine, kya chaal chali!",
+    "O kamine, banta kyun hai?",
+    "Chal kamine, nautanki bandh.",
+    "Sun kamine, deal cancel hai.",
+    "Haan be kamine, ab yaad aayi meri?",
+    "Wah kamine, mauka dekh ke chauka!",
+    "Oye kamine, panga lena hai?",
+    "Ruk kamine, hisaab baaki hai."
   ],
-  run_command: [
-    'Abe bug ke baap|Oye terminal ke tau|Saale semicolon ke saudagar|Abe bakchod coder|Kamine stack trace ke sher|Oye copy paste engineer|Abe bracket ke bande|Oye syntax ke sultan|Saale debug ke don|Abe console ke chomu',
-    'error laal hai, shaadi ka card nahi.|ek bracket poori baraat rok deta hai.|code se pehle tera patience crash hota hai.|chal gaya toh nazar mat lagaiyo.|ab works on my machine ka jaap mat kariyo.|log bhi padh le kabhi, shayari nahi hai.|command chal rahi hai, tu pankha mat jhal.|bug ko feature bolne ki aadat chhod.|ab bina padhe enter mat thok diyo.|tera jugaad dekh ke compiler bhi chai pe gaya.',
+  [
+    "Abe jhaantu, ye idea drop kar.",
+    "Oye jhaantu, ye kya pel diya?",
+    "Jhaantu, ye bhi meri duty hai?",
+    "Are jhaantu, khud sun tu kya bola.",
+    "Hatt jhaantu, gyaan mat baant.",
+    "Sun be jhaantu, itna mat uchhal.",
+    "Chal jhaantu, hero mat ban.",
+    "Wah jhaantu, kya jugaad lagaya!",
+    "O jhaantu, scene mat bana.",
+    "Ruk jhaantu, ab meri sun."
   ],
-  manage_file: [
-    'Abe folder ke faqeer|Oye bakchod librarian|Saale Downloads ke don|Kamine file ke fufa|Abe storage ke seth|Oye rename ke raja|Abe PDF ke patwari|Oye archive ke aalsi|Saale final copy ke fan|Abe drive ke daroga',
-    'final final asli final phir mat likh diyo.|Downloads hai ya kabadi ki dukaan?|naam aisa rakh ki kal pehchaan le.|file ko chhupan chhupai ka medal de.|naya folder number sattar mubarak ho.|ye computer hai, godaam nahi.|ek copy ke kitne judwa hain?|ab isko dhoondhne ke liye FIR mat likhwa diyo.|desktop pe zameen khaali chhod de.|backup ke naam pe screenshot mat le liyo.',
+  [
+    "Abe dalle, kiski side hai tu?",
+    "Oye dalle, sauda kab hua?",
+    "Dalle, commission kitna mila?",
+    "Are dalle, setting karke aaya hai?",
+    "Chal dalle, bhaav mat kha.",
+    "Sun dalle, mere naam pe mat bech.",
+    "Wah dalle, dono taraf se khel gaya.",
+    "Hatt dalle, deal mein jhol hai.",
+    "Haan be dalle, kahan sign karun?",
+    "O dalle, apna cut bhool ja."
   ],
-  schedule_meeting: [
-    'Abe calendar ke kamine|Oye meeting ke mantri|Saale late latif|Abe bakchod chairman|Oye conference ke chacha|Abe agenda ke afsar|Oye reminder ke rishtedaar|Saale busy babu|Abe deadline ke dushman|Oye attendance ke aashiq',
-    'time pe aana bhi package mein hai.|camera se pehle muh dho liyo.|mute pe speech mat de diyo.|paanch minute matlab teen ghante nahi.|calendar mein bahaane ki jagah nahi bachi.|ab link ghar se lene aaun?|meeting mein meeting plan mat karne lagiyo.|chai ka time alag rakh liyo.|network ko pehle se badnaam mat kar.|tu pahunch ja, wahi surprise kaafi hai.',
+  [
+    "Abe nalle, aaj bhi free hai?",
+    "Oye nalle, uth bhi ja.",
+    "Nalle, poora din isi pe laga diya?",
+    "Are nalle, aaj ka quota ho gaya?",
+    "Chal nalle, thoda kaam bhi kar.",
+    "Wah nalle, break se seedha break!",
+    "Sun nalle, kal kab aayega tera?",
+    "Haan be nalle, aaj kya postpone karega?",
+    "O nalle, timepass ka bhi limit hai.",
+    "Ruk nalle, neend baad mein."
   ],
-  windows_setting: [
-    'Abe settings ke seth|Oye toggle ke tau|Kamine control panel|Saale button ke badshah|Abe bakchod technician|Oye slider ke sultan|Abe menu ke maharaj|Oye jugaadu engineer|Saale Windows ke wazir|Abe system ke sher',
-    'button dabane mein GST lagta hai kya?|menu mein GPS chahiye tujhe.|setting hai, rishta nahi jo dar raha hai.|itna control apne schedule pe bhi rakh.|ab switch ki aarti utaarun?|ye rocket launch nahi hai.|ek click ka sarkari tender aa gaya.|teri ungliyaan union bana ke baith gayi kya?|machine meri sunegi, tu bhi sun liya kar.|ab kursi bhi main adjust karun?',
+  [
+    "Abe fuddu, ye kya samajh liya?",
+    "Oye fuddu, dobara padh.",
+    "Fuddu, khud hi spoil kar diya.",
+    "Are fuddu, itna simple tha!",
+    "Sun fuddu, angle galat hai tera.",
+    "Chal be fuddu, extra mat ban.",
+    "Wah fuddu, ulta pakad liya!",
+    "Hatt fuddu, kisko sikha raha hai?",
+    "Haan fuddu, mil gayi tasalli?",
+    "O fuddu, baat toh samajh."
   ],
-  close_active_window: [
-    'Abe cross ke chomu|Oye window ke wazir|Saale Alt F4 ke dushman|Abe bakchod gatekeeper|Kamine khidki ke khalifa|Oye mouse ke mantri|Abe tab ke tau|Saale shortcut ke sipahi|Oye click ke kanjoos|Abe cursor ke chacha',
-    'cross ka button kaat leta hai kya?|khidki hai, kila nahi.|ek click bachake kya khareedega?|ab parda bhi main kheenchun?|haath mein plaster hai ya attitude?|abhi kholne ka bhi order aayega.|laal button dekh ke traffic yaad aaya?|upar right mein tera purana dushman baitha hai.|ye bhi home delivery chahiye thi?|phir se khulwaaya toh overtime lunga.',
+  [
+    "Abe baklol, tu alag hi sample hai.",
+    "Baklol, kaunsi duniya mein hai?",
+    "Oye baklol, naya shauk chadha hai?",
+    "Are baklol, filter laga le.",
+    "Sun baklol, context bhi de.",
+    "Chal baklol, trailer bahut hua.",
+    "Wah baklol, kya entry maari!",
+    "Ruk baklol, twist baaki hai.",
+    "Haan be baklol, phir kya hua?",
+    "O baklol, ab ye trend kisne nikala?"
   ],
-  go_home: [
-    'Abe desktop ke daaku|Oye tab ke thekedaar|Saale multitasking ke maamu|Abe safai ke sultan|Kamine RAM ke raja|Oye bakchod collector|Abe jhamela expert|Oye minimize ke maharaj|Saale taskbar ke tau|Abe screen ke sarpanch',
-    'itni khidkiyaan toh haveli mein nahi hoti.|RAM ko aaj riha kar hi de.|desktop pe colony basa rakhi hai.|computer mein mela kisne lagaya tha?|ab saaf jagah dekh ke dar mat jaiyo.|safai ke baad phir kachra mat kariyo.|ek saath kitne dhandhe chala raha hai?|taskbar ki kamar toot gayi.|ghar jaana hai ya baraat vida karni hai?|khole tune aur jhaadu main lagaun.',
+  [
+    "Abe gadhe, saamne dekh.",
+    "Oye gadhe, ulta ja raha hai.",
+    "Gadhe, tune time dekha hai?",
+    "Are gadhe, ek hi toh kaam tha!",
+    "Sun gadhe, aadhi baat mat pakad.",
+    "Chal gadhe, bahaana purana hai.",
+    "Wah gadhe, khud se hi haar gaya!",
+    "Ruk gadhe, pehle check toh kar.",
+    "Haan be gadhe, ab samjha?",
+    "O gadhe, race kis se hai?"
   ],
-  get_weather_location: [
-    'Abe mausam ke mantri|Oye baarish ke babu|Kamine chhatri ke chacha|Saale dhoop ke dushman|Abe bakchod forecaster|Oye hawa ke hawaldar|Abe baadal ke baba|Saale kambal ke king|Oye climate ke collector|Abe thermometer ke tau',
-    'khidki se jhaankne ka subscription khatam?|bahar nikalne ka bhi plan hai ya bas survey?|mausam badlega, teri aadat kab?|chhatri yaad rakhna bhi mera kaam hai kya?|ab hawa ka interview bhi le loon?|kamre se niklega tab toh pata chalega.|dharti pe aaja kabhi, mausam mast cheez hai.|dhoop mein phone ka brightness kaam nahi aayega.|baarish ka bahana pehle se ready hai na?|tere plans se zyada stable toh mausam hai.',
+  [
+    "Abe dhakkan, khopdi khol.",
+    "Oye dhakkan, aankh band thi kya?",
+    "Dhakkan, ab batti jali?",
+    "Are dhakkan, wahi toh keh raha tha!",
+    "Sun dhakkan, hint chahiye kya?",
+    "Chal dhakkan, rewind kar.",
+    "Wah dhakkan, sahi waqt pe atka!",
+    "Ruk dhakkan, kuch miss kiya tune.",
+    "Haan be dhakkan, mil gaya jawab?",
+    "O dhakkan, itna confuse kyun hai?"
   ],
-  daily_brief: [
-    'Abe khabar ke khalifa|Oye news ke nawab|Saale headlines ke hero|Abe bakchod anchor|Oye duniya ke daroga|Kamine bulletin babu|Abe breaking news|Oye update ke ustad|Saale subah ke superstar|Abe gyaan ke godaam',
-    'duniya ki chinta hai, apna homework dekha?|chai bhi main banaun ab?|summary ki bhi summary chahiye hogi.|apni pending list pe bhi nazar maar.|ab group mein expert ban ke ghus jaiyo.|itna current affairs, khud kab current hoga?|akhbaar ka paisa toh bacha tera.|aaj ka sabse bada mudda tera schedule hai.|news sun ke reporter mat ban jaiyo.|ab bolna maine subah research ki thi.',
+  [
+    "Abe nikamme, haath hila le.",
+    "Oye nikamme, sab main hi karun?",
+    "Nikamme, aaj kya bahaana hai?",
+    "Are nikamme, kursi chhod kabhi!",
+    "Sun nikamme, deadline yaad hai?",
+    "Chal nikamme, ek kaam tera bhi.",
+    "Wah nikamme, aaj toh kamaal kar diya!",
+    "Ruk nikamme, credit mat le.",
+    "Haan be nikamme, attendance laga di?",
+    "O nikamme, kaam se allergy hai kya?"
+  ]
+];
+
+export const bank: Record<string, string[]> = {
+  "open_app": [
+    "Abe shortcut ke shehzade, mouse ko paid leave de rakhi hai?",
+    "Oye clickchor, do click mein kaunsa toll lagta hai?"
   ],
-  capture_screen: [
-    'Abe screenshot ke saale|Oye pixel ke pandit|Kamine zoom master|Abe bakchod cameraman|Oye display ke detective|Saale nazar ke nawab|Abe monitor ke maalik|Oye frame ke fakir|Abe screenshot samrat|Oye screen ke seth',
-    'jo saamne hai uski bhi gawahi chahiye?|screen dekhun ya nazar utaarun?|ab cursor ko pose dene bol.|photo mein bhi tera desktop busy lagta hai.|screen pe aankh rakh, main idhar hoon.|itna zoom mat kar ki pixel sharma jaaye.|screen ka bhi photoshoot ho raha hai.|tu bas flash se aankh mat bandh kariyo.|ab ispe filter bhi chahiye kya?|haan bhai, CID waali duty bhi meri.',
+  "play_video": [
+    "Abe reel ke raja, teri ek aur video ka season do aa gaya.",
+    "Oye buffer ke badshah, research ke naam pe kya chutiyaap chal raha hai?"
   ],
-  search: [
-    'Abe khoj ke khiladi|Oye search ke saale|Kamine detective|Abe bakchod researcher|Oye link ke laadle|Saale browser ke baba|Abe query ke qazi|Oye internet ke inspector|Abe keyword ke king|Oye result ke raees',
-    'Google ko bhi tujhse chhutti chahiye.|dhoondh toh raha hoon, sabr bhi search karun?|ab tu bas pehla link mat chhaap diyo.|research ka matlab das tab kholna nahi hai.|history dekh ke browser bhi confuse hai.|itne sawaal toh viva mein nahi aate.|mil gaya toh party teri.|ab ispe PhD ka board mat laga liyo.|aaj phir tera detective overtime pe hai.|chashma laga, clue saamne bhi ho sakta hai.',
+  "close_video": [
+    "Oye interval ke inspector, kya hua, mummy ki aahat aa gayi?"
   ],
-  typing: [
-    'Abe keyboard ke kamine|Saale spacebar samrat|Oye typing ke tau|Abe bakchod lekhak|Oye spelling ke sher|Abe enter ke afsar|Saale caps lock ke champion|Oye backspace ke bhai|Abe shabdon ke seth|Oye copy paste ke patwari',
-    'ab ungliyaan sirf chips khaane ke liye hain?|keyboard se teri bolchaal band hai kya?|autocorrect bhi tere aage haath jodta hai.|likhun main aur writer tu, waah.|ab full stop ka bhi invoice bhejunga.|do shabd khud likhega toh duniya nahi hilegi.|keyboard ki dhool toh saaf kar de.|pen ka zamana hota toh mera kya hota?|agla order angutha lagane ka hoga.|ab padhne ka kaam tera hai.',
+  "alarm_reminder": [
+    "Abe snooze ke saudagar, uthun bhi main hi kya?",
+    "Oye takiye ke thekedaar, ghanti bajegi, iraade nahi."
   ],
-  focus: [
-    'Abe focus ke fraud|Oye scroll ke saudagar|Saale attention ke afsar|Abe bakchod navigator|Oye pointer ke patwari|Kamine screen tourist|Abe cursor captain|Oye menu ke maamu|Saale click ke contractor|Abe tab ke tourist',
-    'itna bhatakta toh mela bhi nahi hai.|cursor ko petrol dalwa de.|screen pe traffic kisne lagaya hai?|ek jagah tikna bhi seekh le.|ab raasta dikhaun ya haath pakadun?|itne chakkar mein toh parikrama ho jaati.|teri nazar aur mouse dono alag tour pe hain.|button ke paas pahunch ke selfie mat le liyo.|ye screen hai, bhool bhulaiya nahi.|ab map ka print bhi chahiye?',
+  "office_word": [
+    "Abe report ke raees, mehnat meri, naam tera, gazab ka dhanda hai.",
+    "Oye font ke fakir, ab margins badha ke page mat gin."
   ],
-  general: [
-    'Abe Fardeen saale|Oye bakchod nawab|Abe harami jugaadu|Oye kaamchor kamine|Saale hukum ke hero|Abe chomu maharaj|Oye dhakkan deluxe|Abe bakchodi ke brand ambassador|Kamine jugaad ke jadugar|Oye Fardeen ke bachche',
-    'tu bas order de, haath toh museum mein hain.|tere aalas ka bhi fan club hoga.|teri ungliyon ka aaj bhi Sunday hai?|ab meri chai ka hisaab kaun dega?|tere ek chhote se kaam ka sequel kab aayega?|mehnat meri, swag tera. Kya chutiyaap hai.|itni delegation toh collector nahi karta.|teri timing ko dekh ke ghadi bhi hans di.|ek din mujhe bhi boss banne de.|tu toh saans lene ka bhi shortcut maangega.',
+  "office_excel": [
+    "Abe cell ke chaudhary, ab do plus do ke liye calculator mat nikaal."
   ],
+  "office_powerpoint": [
+    "Abe slides ke sultan, tu bas next slide please bol diyo."
+  ],
+  "run_command": [
+    "Abe bug ke baap, error laal hai, shaadi ka card nahi."
+  ],
+  "manage_file": [
+    "Abe folder ke faqeer, final final asli final phir mat likh diyo."
+  ],
+  "schedule_meeting": [
+    "Oye meeting ke mantri, camera se pehle muh dho liyo."
+  ],
+  "windows_setting": [
+    "Abe settings ke seth, button dabane mein GST lagta hai kya?"
+  ],
+  "close_active_window": [
+    "Abe cross ke chomu, cross ka button kaat leta hai kya?"
+  ],
+  "go_home": [
+    "Abe desktop ke daaku, itni khidkiyaan toh haveli mein nahi hoti."
+  ],
+  "get_weather_location": [
+    "Abe mausam ke mantri, khidki se jhaankne ka subscription khatam?"
+  ],
+  "daily_brief": [
+    "Abe khabar ke khalifa, duniya ki chinta hai, apna homework dekha?"
+  ],
+  "capture_screen": [
+    "Oye pixel ke pandit, screen dekhun ya nazar utaarun?"
+  ],
+  "search": [
+    "Abe khoj ke khiladi, Google ko bhi tujhse chhutti chahiye."
+  ],
+  "typing": [
+    "Oye typing ke tau, autocorrect bhi tere aage haath jodta hai."
+  ],
+  "focus": [
+    "Abe focus ke fraud, itna bhatakta toh mela bhi nahi hai."
+  ],
+  "general": [
+    "Abe chomu maharaj, mehnat meri, swag tera. Kya chutiyaap hai.",
+    "Oye CEO sahab, itni delegation toh collector nahi karta."
+  ]
 };
 
 export const crushJokes = [
-  'Abe saale, teri film ka narrator bolta, inhi harkaton ki wajah se woh tujhe chhod kar gayi thi!',
+  'Teri film ka narrator bolta, inhi harkaton ki wajah se woh tujhe chhod kar gayi thi!',
   'Crush ko bhi bas do minute bola toh uski shaadi tak typing hi chalegi.',
-  'Oye bakchod, date pe bhi next slide please bolega kya?',
+  'Date pe bhi next slide please bolega kya?',
   'Teri love story ka villain koi ladka nahi, tera snooze button hoga.',
-  'Kamine, crush ke hi pe bhi meeting schedule karega kya?',
+  'Crush ke hi pe bhi meeting schedule karega kya?',
   'Tu date pe bill split karne ke liye Excel khol lega.',
-  'Abe saale, uske hmm ka analysis chhod, board ka syllabus chhota hai.',
+  'Uske hmm ka analysis chhod, board ka syllabus chhota hai.',
   'Tere proposal ka naam bhi final_final_pakka.docx hoga.',
   'Crush ko good morning dopahar mein bhejega toh time zone ka bahana rakhna.',
   'Tu toh phool bhi cart mein daal ke sale ka wait karega.',
-  'Tere ishq mein bhi OTP main hi bharun kya, kamine?',
+  'Tere ishq mein bhi OTP main hi bharun kya?',
   'Agar woh bole dil ki sun, tu volume mixer khol lega.',
   'Teri date ka dress code bhi loading pe hoga.',
-  'Tu flirting mein bhi terms and conditions bhej dega, saale.',
+  'Tu flirting mein bhi terms and conditions bhej dega.',
   'Woh bole kuch cute bol, tu apna Wi-Fi ka naam bata dega.',
   'Crush ke saamne internet gaya toh teri shayari bhi offline ho jaayegi.',
   'Teri imaginary ex bolti, jaanu kam, bas ek aur video zyada bola tune.',
@@ -105,14 +271,8 @@ export const crushJokes = [
   'Tu candlelight dinner pe brightness hundred kar dega.',
   'Woh bole space chahiye, tu Google Drive ka plan dikha dega.',
   'Tu date pe bhi punctual hua toh main baraat mein naachunga.',
-  'Kamine, pyaar ka izhaar karega ya pehle draft approve karwayega?',
+  'Pyaar ka izhaar karega ya pehle draft approve karwayega?',
   'Teri filmy heroine bhi bolegi, hero se zyada dialogue iska laptop maarta hai.',
   'Woh bole tum badal gaye, tu version number ginwa dega.',
   'Abe aashiq, dil ki window band karne ka shortcut mere paas nahi hai.',
 ];
-
-export const bank = Object.fromEntries(Object.entries(scripts).map(([key, [starts, ends]]) => {
-  const a = starts.split('|'), b = ends.split('|');
-  return [key, Array.from({length: 100}, (_, i) =>
-    a[i % 10] + ', ' + b[(i + Math.floor(i / 10)) % 10])];
-})) as Record<string, string[]>;

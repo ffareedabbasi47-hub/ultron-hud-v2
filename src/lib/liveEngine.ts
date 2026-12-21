@@ -2,7 +2,7 @@ import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
-import { liveBanter, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { liveBanter, liveAddress, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -290,6 +290,7 @@ export class GeminiLiveEngine {
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
 ${dostStyle()}
+In Gaalibaaz or gaali mode, for casual chat use requested_roast style address once per turn if available. Use its exact opening naturally with your actual answer. Never invent a nickname or reuse a previous one. For tasks use only the result cue. Skip this for serious topics, drafts, sleep or brief replies.
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
@@ -316,8 +317,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
               name: 'requested_roast',
-              description: 'For direct gaali or roast requests. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
-              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali'] } }, required: ['style'] },
+              description: 'Use address for casual Gaalibaaz replies. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
+              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali', 'address'] } }, required: ['style'] },
             }] }] } : {}),
             inputAudioTranscription: {},
             outputAudioTranscription: {},
@@ -437,7 +438,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               const callKey = fc.id || (fc.name === 'requested_roast' ? crypto.randomUUID() : '') || `${fc.name}-${JSON.stringify(fc.args || {})}`;
               const actionHash = `${fc.name}:${JSON.stringify(fc.args || {})}`;
               const lastDoneAt = this.completedActionTimes.get(actionHash) || 0;
-              if (this.executedCallIds.has(callKey) || Date.now() - lastDoneAt < 2500) {
+              if (this.executedCallIds.has(callKey) || (fc.name !== 'requested_roast' && Date.now() - lastDoneAt < 2500)) {
                 if (fc.id) {
                   responses.push({
                     id: fc.id,
@@ -460,7 +461,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
               const args = fc.args || {};
               if (fc.name === 'requested_roast') {
-                const joke = requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
+                const joke = args.style === 'address' ? liveAddress() : requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
                 responses.push({ id: fc.id, name: fc.name, response: { joke: joke ?? 'Roast off hai.' } });
                 continue;
               }

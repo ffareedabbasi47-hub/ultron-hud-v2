@@ -20,12 +20,12 @@ test('office tasks rotate contextual jokes and finish without a follow-up', () =
   assert.ok(bank.office_word.some(line => first.endsWith(line)));
   assert.notEqual(first, cue());
 });
-import {bank, crushJokes} from '../src/lib/banterBank.ts';
+import {bank, crushJokes, slangGroups} from '../src/lib/banterBank.ts';
 import {requestedRoast} from '../src/lib/roast.ts';
-test('2000 task combinations and 25 explicit fictional crush jokes', () => {
+test('200 unique lines including 25 fictional crush jokes', () => {
   setBanterFromSpeech('roast on');
   const all = Object.values(bank).flat();
-  assert.equal(new Set(all).size, 2000);
+  assert.equal(new Set([...all,...slangGroups.flat(),...crushJokes]).size, 200);
   assert.ok(all.every(x => !x.includes('undefined')));
   assert.equal(new Set(crushJokes).size, 25);
   assert.equal(requestedRoast('mera breakup hua'), undefined);
@@ -78,7 +78,7 @@ test('plain chat gets slang without double roasting or changing a requested draf
 import {liveBanter} from '../src/lib/roast.ts';
 test('live roaster expands short answers, respects brief requests and leaves full answers alone', () => {
   setTone('mixed');
-  assert.ok(liveBanter('hello', 'Hello!').split(' ').length > 7);
+  assert.ok(slangGroups.flat().includes(liveBanter('hello','Hello!')));
   const alarm = liveBanter('alarm laga', 'Done.');
   assert.ok(bank.alarm_reminder.some(x => x.split(', ').slice(1).join(', ') === alarm.split(', ').slice(1).join(', ')));
   const video = liveBanter('वीडियो चला', 'ठीक है।');
@@ -99,35 +99,34 @@ test('ordinary annoyance does not change Gaalibaaz settings', () => {
   assert.equal(setBanterFromSpeech('gaalibaaz off'), 'off');
 });
 import {DialogueDeck, BanterStreak} from '../src/lib/dialogueDeck.ts';
-test('2000 sequential roast requests cover the whole bank before a repeat', () => {
+test('cover 150 slang lines and 25 roasts before cycling', () => {
   setTone('mixed');
-  const results = Array.from({length:2000}, () => requestedRoast('roast me'));
-  assert.deepEqual(new Set(results), new Set(Object.values(bank).flat()));
-  const calls = Array.from({length:100}, () => requestedRoast('gaali de'));
-  assert.equal(new Set(calls).size,100);
+  const draw = (n,cmd) => Array.from({length:n},()=>requestedRoast(cmd));
+  assert.deepEqual(new Set(draw(25,'roast me')), new Set(Object.values(bank).flat()));
+  const lines = draw(150,'gaali de');
+  assert.deepEqual(new Set(lines), new Set(slangGroups.flat()));
+  assert.ok(lines.some(x=>x.startsWith('Are saale,')));
+  assert.ok(lines.some(x=>x.startsWith('Bhosdk,')));
+  const ids = lines.map(x=>slangGroups.findIndex(group=>group.includes(x)));
+  for(let i=14;i<150;i++) assert.equal(new Set(ids.slice(i-14,i+1)).size,15);
 });
-test('deck resumes across restarts, keeps opening and ending apart, saves only indices', () => {
+test('deck resumes across restarts and stores only indices', () => {
   const data = new Map();
   globalThis.localStorage = {getItem:key => data.get(key), setItem:(key,v)=>data.set(key,v)};
   try {
-    const pool = bank.open_app;
-    const drawn = Array.from({length:100}, () => new DialogueDeck().take('open_app',pool));
-    assert.equal(new Set(drawn).size,100);
-    for(let i=0;i<100;i++) {
-      const parts=drawn.slice(Math.max(0,i-7),i+1).map(line=>line.split(', '));
-      for (const n of [0,1]) assert.equal(new Set(parts.map(p=>p[n])).size, parts.length);
-    }
-    assert.ok(!Array.from(data.values()).join('').includes('mouse'));
+    const drawn = slangGroups[0].map(()=>new DialogueDeck().take('first',slangGroups[0]));
+    assert.equal(new Set(drawn).size,10);
+    assert.ok(!Array.from(data.values()).join('').includes('Bhosdk'));
   } finally {delete globalThis.localStorage;}
 });
-import {strongSlang} from '../src/lib/roast.ts';
-test('twenty strong phrases rotate for three out of four direct requests',()=>{
-  setTone('mixed');
-  assert.equal(new Set(strongSlang).size,20);
-  const lines = Array.from({length:80},()=>requestedRoast('gaali de'));
-  const selected = lines.map(line=>line.split(',')[0]).filter(start=>strongSlang.includes(start));
-  assert.equal(selected.length,60);
-  assert.equal(new Set(selected.slice(0,20)).size,20);
+test('chat and live share slang history and preserve drafts',()=>{
+  setTone('gaali');
+  const lines = Array.from({length:15},(_,i)=>i%2 ? styleReply('hello','Oye harami, bol!') : liveBanter('hi','Hello!'));
+  assert.ok(lines.every(x=>!x.includes('harami')));
+  const ids = lines.map(x=>slangGroups.findIndex(group=>group.some(y=>y.split(',')[0]===x.split(/[!,]/)[0])));
+  assert.ok(!ids.includes(-1));
+  assert.equal(new Set(ids).size,15);
+  assert.equal(styleReply('translate verbatim','Harami, bol!'),'Harami, bol!');
 });
 test('personal joke every 3 to 5 casual replies and never on commands',()=>{
   const s=new BanterStreak();

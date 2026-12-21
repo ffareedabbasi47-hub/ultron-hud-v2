@@ -10,22 +10,10 @@ function shuffle(size: number) {
   return ids;
 }
 
-function makeOrder(size: number) {
-  if (size !== 100) return shuffle(size);
-  // The bank stores ten openings x ten endings in diagonal order.
-  // Permute both axes. Keep at least eight other endings between uses.
-  const starts = shuffle(10), ends = shuffle(10);
-  return Array.from({length:100}, (_,i) => {
-    const start = starts[i % 10];
-    const end = ends[(i + Math.floor(i / 10)) % 10];
-    return ((end - start + 10) % 10) * 10 + start;
-  });
-}
-
 export class DialogueDeck {
   private decks = new Map<string, Deck>();
   private part(key: string, size: number) {
-    const name = 'ultron.banter.v2.' + key;
+    const name = 'ultron.banter.v3.' + key;
     let deck = this.decks.get(key);
     if (!deck) {
       try {
@@ -35,7 +23,7 @@ export class DialogueDeck {
             Number.isInteger(saved.at) && saved.at >= 0 && saved.at <= size) deck = saved;
       } catch { /* Memory-only when storage is unavailable. */ }
     }
-    if (!deck || deck.order.length !== size) deck = {order:makeOrder(size),at:0};
+    if (!deck || deck.order.length !== size) deck = {order:key === 'families' ? [0, 1, ...shuffle(size-2).map(i => i+2)] : shuffle(size),at:0};
     // Repeat the same shuffled cycle so a new cycle cannot replay yesterday's last lines.
     const id = deck.order[deck.at % size];
     deck.at = (deck.at + 1) % size;
