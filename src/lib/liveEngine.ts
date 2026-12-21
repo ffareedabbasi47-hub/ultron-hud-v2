@@ -1,7 +1,7 @@
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { speakOutLoud, stopSpeaking } from './voice';
-import { casualLine, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { liveBanter, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -302,7 +302,8 @@ Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Sirf exac
 ${dostStyle()}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-1. Natural Gen-Z desi **Hinglish**, one short line on actions (detailed SIRF jab deep explanation/coding/study pooche!).
+1. Natural Gen-Z desi **Hinglish**, live dost ki tarah baat kar. Gaalibaaz mode mein casual sawaal par 2-4 sentences, action par pehle result phir usi ka taana. Explanation maange toh dhang se samjha. "Ho gaya" pe mat ruk.
+Example: "Kal subah chhe ka alarm laga diya, saale. Kal tu paanch minute aur bolega, aur dekhte dekhte tera breakfast lunch ban jaayega." Ye sirf style hai, time aur result actual tool se le.
 2. **CLOSING, VIDEO, HOME & SLEEP (EXACT TOOLS!):**
    - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** .
    - "Ye video band kar / video roko" -> **\`windows_setting(action: "close_video")\`**.
@@ -330,7 +331,7 @@ Rules:
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
               name: 'requested_roast',
-              description: 'For direct gaali or roast requests. Use gaali for gaali de. Say the returned line once. Use crush only when explicitly asked for a crush, personal or breakup roast.',
+              description: 'For direct gaali or roast requests. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
               parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali'] } }, required: ['style'] },
             }] }] } : {}),
             inputAudioTranscription: {},
@@ -759,7 +760,7 @@ Rules:
     if (!this.extraTurn || this.playSources.length || this.paused || !this.ws) return;
     const { input, answer } = this.extraTurn;
     this.extraTurn = undefined;
-    const line = casualLine(input, answer);
+    const line = liveBanter(input, answer);
     if (!line) return;
     const finish = () => {
       if (this.extraTimer !== timer) return;
@@ -768,7 +769,7 @@ Rules:
       this.aiSpeakingUntil = performance.now() + 220;
       if (!this.paused && this.ws) this.callbacks.onState('listening', 'LISTENING');
     };
-    const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, 4000);
+    const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, Math.max(5000, line.length * 110));
     this.extraTimer = timer;
     this.callbacks.onTranscript('ultron', ' ' + line);
     this.callbacks.onState('speaking', 'SPEAKING');

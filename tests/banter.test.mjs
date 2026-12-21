@@ -75,3 +75,16 @@ test('plain chat gets slang without double roasting or changing a requested draf
   assert.equal(styleReply('hello', 'Hello.'), 'Hello.');
 });
 
+import {liveBanter} from '../src/lib/roast.ts';
+test('live roaster expands short answers, respects brief requests and leaves full answers alone', () => {
+  setTone('mixed');
+  assert.ok(liveBanter('hello', 'Hello!').split(' ').length > 7);
+  assert.ok(bank.alarm_reminder.includes(liveBanter('alarm laga', 'Done.')));
+  assert.ok(bank.play_video.includes(liveBanter('वीडियो चला', 'ठीक है।')));
+  assert.equal(liveBanter('short answer please', 'OK'), '');
+  assert.equal(liveBanter('alarm laga', 'What time?'), '');
+  assert.equal(liveBanter('hey', 'Abe saale, bol!'), '');
+  assert.equal(liveBanter('hello', 'Long detailed reply '.repeat(12)), '');
+  setTone('off');
+  assert.equal(liveBanter('bore ho raha hu', 'OK'), '');
+});
