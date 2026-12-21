@@ -1,8 +1,8 @@
 {
   "name": "ultron-desktop",
   "private": true,
-  "version": "6.8.0",
-  "description": "ULTRON v6.8.0 — Full Desi Naughty Dost Persona + sleep_ultron + close_video + go_home + close_active_window + Media Keys",
+  "version": "6.8.1",
+  "description": "ULTRON v6.8.1 — Guaranteed Desi Taane/Roasts via Per-Action Tool-Response Roast Cues + Higher Humor Temp",
   "author": "ULTRON Builder",
   "main": "electron/main.cjs",
   "scripts": {

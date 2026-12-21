@@ -1,4 +1,5 @@
 import type { LiveModelInfo } from '../types/ultron';
+import { attachRoastCue } from './roast';
 
 export interface GeminiResponse {
   reply: string;
@@ -736,7 +737,7 @@ Core Rules:
     const body: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
-      generationConfig: { temperature: 0.35, maxOutputTokens: 4096 },
+      generationConfig: { temperature: 0.85, maxOutputTokens: 4096 },
     };
     if (hasNativePc) {
       body.tools = [{ function_declarations: allowedTools }];
@@ -801,7 +802,7 @@ Core Rules:
           responseParts.push({ inline_data: { mime_type: mimeMatch[1], data: base64 } });
         }
       } else {
-        responseParts.push({ functionResponse: { name: fc.name, response: execResult } });
+        responseParts.push({ functionResponse: { name: fc.name, response: attachRoastCue(fc.name, fc.args || {}, execResult) } });
       }
     }
 

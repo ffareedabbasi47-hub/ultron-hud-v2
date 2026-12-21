@@ -1,4 +1,5 @@
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
+import { attachRoastCue } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -431,10 +432,10 @@ Rules:
               const result = await window.ultronNative.pcExec(fc.name, args);
               this.callbacks.onToolStep({ tool: fc.name, args, result });
               if (fc.name === 'sleep_ultron') {
-                responses.push({ id: fc.id, name: fc.name, response: { ok: true, sleeping: true } });
+                responses.push({ id: fc.id, name: fc.name, response: attachRoastCue(fc.name, args, { ok: true, sleeping: true }) });
                 window.setTimeout(() => {
                   this.callbacks.onSleepRequested?.();
-                }, 3200);
+                }, 3800);
               } else if (fc.name === 'capture_screen' && typeof result.dataUrl === 'string') {
                 this.sendImageDataUrl(result.dataUrl);
                 responses.push({
@@ -443,7 +444,7 @@ Rules:
                   response: { ok: true, width: result.width, height: result.height },
                 });
               } else {
-                responses.push({ id: fc.id, name: fc.name, response: result });
+                responses.push({ id: fc.id, name: fc.name, response: attachRoastCue(fc.name, args, result) });
               }
             }
             if (responses.length && this.ws?.readyState === WebSocket.OPEN) {
