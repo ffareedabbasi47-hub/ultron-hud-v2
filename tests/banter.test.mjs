@@ -31,7 +31,7 @@ test('2000 task combinations and 25 explicit fictional crush jokes', () => {
   assert.equal(requestedRoast('mera breakup hua'), undefined);
   assert.equal(new Set(Array.from({length:25}, () => requestedRoast('crush roast'))).size, 25);
   assert.ok(crushJokes.includes(requestedRoast('ब्रेकअप रोस्ट कर')));
-  assert.ok(bank.general.includes(requestedRoast('roast me')));
+  assert.ok(Object.values(bank).flat().includes(requestedRoast('roast me')));
   setBanterFromSpeech('mazaak band');
   assert.equal(requestedRoast('personal roast'), undefined);
 });
@@ -42,19 +42,19 @@ test('direct gaali requests rotate separately from roasts and obey off', () => {
   assert.notEqual(first, requestedRoast('गाली दे'));
   assert.equal(requestedRoast('gaali mat de'), undefined);
   assert.match(attachRoastCue('office_word', {}, {ok:true})._mandatory_reply_style, /Koi joke/);
-  assert.ok(bank.general.includes(requestedRoast('roast me')));
+  assert.ok(Object.values(bank).flat().includes(requestedRoast('roast me')));
   setBanterFromSpeech('गाली बंद');
   assert.equal(requestedRoast('gaali de'), undefined);
   assert.equal(taskTaunt('open_app', {}, 50000), undefined);
 });
 import {dostStyle, setTone} from '../src/lib/roast.ts';
-test('Gaalibaaz automatically mixes all banks and switches back to plain', () => {
+test('Gaalibaaz keeps ordinary task feedback contextual and switches back to plain', () => {
   setTone('off');
   assert.equal(setBanterFromSpeech('gaalibaaz on'), 'mixed');
   const lines = Array.from({length:8}, (_,i) => taskTaunt('open_app', {}, 60000 + i*6000));
-  assert.equal(lines.filter(line => crushJokes.includes(line)).length, 1);
-  assert.equal(lines.filter(line => bank.open_app.includes(line)).length, 4);
-  assert.equal(lines.filter(line => line.endsWith('!')).length >= 3, true);
+  assert.equal(lines.filter(line => crushJokes.includes(line)).length, 0);
+  assert.equal(lines.filter(line => bank.open_app.includes(line)).length, 8);
+  assert.equal(new Set(lines).size, 8);
   assert.match(dostStyle(), /Gaalibaaz ON/);
   assert.equal(setBanterFromSpeech('Gaalibaaz off'), 'off');
   assert.equal(taskTaunt('open_app', {}, 200000), undefined);
@@ -94,4 +94,46 @@ test('ordinary annoyance does not change Gaalibaaz settings', () => {
   assert.equal(setBanterFromSpeech('serious ho ja'), 'mixed');
   assert.equal(setBanterFromSpeech('usne bola mazaak band'), 'mixed');
   assert.equal(setBanterFromSpeech('gaalibaaz off'), 'off');
+});
+import {DialogueDeck, BanterStreak} from '../src/lib/dialogueDeck.ts';
+test('2000 sequential roast requests cover the whole bank before a repeat', () => {
+  setTone('mixed');
+  const results = Array.from({length:2000}, () => requestedRoast('roast me'));
+  assert.deepEqual(new Set(results), new Set(Object.values(bank).flat()));
+  const calls = Array.from({length:100}, () => requestedRoast('gaali de'));
+  assert.equal(new Set(calls).size,100);
+});
+test('deck resumes across restarts, keeps opening and ending apart, saves only indices', () => {
+  const data = new Map();
+  globalThis.localStorage = {getItem:key => data.get(key), setItem:(key,v)=>data.set(key,v)};
+  try {
+    const pool = bank.open_app;
+    const drawn = Array.from({length:100}, () => new DialogueDeck().take('open_app',pool));
+    assert.equal(new Set(drawn).size,100);
+    for(let i=0;i<100;i++) {
+      const parts=drawn.slice(Math.max(0,i-7),i+1).map(line=>line.split(', '));
+      for (const n of [0,1]) assert.equal(new Set(parts.map(p=>p[n])).size, parts.length);
+    }
+    assert.ok(!Array.from(data.values()).join('').includes('mouse'));
+  } finally {delete globalThis.localStorage;}
+});
+test('playful streak resets on commands, distress or a long pause', () => {
+  const s=new BanterStreak();
+  for(const text of ['saale chrome khol','bakwas mat kar','haha I am sad','lol video chala']) {
+    for(let i=0;i<4;i++) assert.equal(s.step(text),false);
+  }
+  assert.equal(s.step('haha',1),false);
+  assert.equal(s.step('chal be',2),false);
+  assert.equal(s.step('bakchod',100000),false);
+  assert.equal(s.step('abe saale',100001),false);
+  assert.equal(s.step('बकवास',100002),true);
+  for(let i=0;i<5;i++) assert.equal(s.step('lol',100003+i),false);
+});
+test('live and chat share the personal trigger in mixed mode',()=>{
+  setTone('off');setTone('mixed');
+  styleReply('bhai bakwas', 'Haan be');
+  liveBanter('abe saale','Abe kamine!');
+  assert.ok(crushJokes.includes(liveBanter('hahaha','Haan be saale!')));
+  setTone('off');
+  assert.equal(liveBanter('haha','ok'),'');
 });

@@ -84,7 +84,7 @@ const scripts = {
 };
 
 export const crushJokes = [
-  'Abe saale, filmy breakup hota toh dialogue hota, isi bakchodi se tang aake gayi thi woh!',
+  'Abe saale, teri film ka narrator bolta, inhi harkaton ki wajah se woh tujhe chhod kar gayi thi!',
   'Crush ko bhi bas do minute bola toh uski shaadi tak typing hi chalegi.',
   'Oye bakchod, date pe bhi next slide please bolega kya?',
   'Teri love story ka villain koi ladka nahi, tera snooze button hoga.',

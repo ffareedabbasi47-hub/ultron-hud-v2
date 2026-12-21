@@ -1,4 +1,7 @@
 import { bank, crushJokes } from './banterBank.ts';
+import { DialogueDeck, BanterStreak } from './dialogueDeck.ts';
+const deck = new DialogueDeck();
+const streak = new BanterStreak();
 
 const aliases: Record<string,string> = {
   office_edit_word: 'office_word', office_edit_excel: 'office_excel', office_edit_ppt: 'office_powerpoint',
@@ -8,15 +11,13 @@ const aliases: Record<string,string> = {
 };
 export type Tone = 'mixed' | 'gaali' | 'roast' | 'off';
 let tone: Tone = 'mixed';
-let mixIndex = 0;
+
 export function setTone(next: Tone) {
-  if (next !== tone) { lastToast = -Infinity; mixIndex = 0; }
+  if (next !== tone) { lastToast = -Infinity; streak.reset(); }
   tone = next;
 }
 function mixedLine(key: string) {
-  const n = mixIndex++ % 8;
-  if (n === 4) return rotate('crush', crushJokes);
-  if (n === 0 || n === 3 || n === 6) return rotate('reactions', reactions);
+  // Tool feedback stays on topic. Personal jokes are triggered by the conversation.
   return rotate(key, bank[key]);
 }
 const addresses = ['Abe saale', 'Oye bakchod', 'Abe kamine', 'Oye harami', 'Abe chutiye',
@@ -26,8 +27,27 @@ const reactions = ['Abe saale!', 'Oye bakchod!', 'Abe kya chutiyaap hai!', 'Hatt
   'Abe harami!', 'Bakchodi mat kar, saale!', 'Oye chutiye!', 'Abe chal be!', 'Kya bakwaas hai be!',
   'Abe saale, hadd hai!', 'Kya bakchodi hai, kamine!', 'Abe gadhe!', 'Chup be bakchod!',
   'Abe nautanki band kar, saale!', 'Oye harami!', 'Abe kya bak raha hai be!', 'Hatt saale!'];
+// Spread the short call-outs over the same task vocabulary as the longer jokes.
+const callouts = Array.from(new Set([
+  ...reactions,
+  ...Object.values(bank).flatMap(pool => pool.slice(0, 10).map(line => line.split(', ')[0] + '!')),
+]));
 let lastToast = -Infinity;
-const positions = new Map<string, number>();
+const topics = Object.keys(bank);
+
+function anyRoast() {
+  const topic = rotate('topic-order', topics);
+  return rotate(topic, bank[topic]);
+}
+
+function personalComeback(input: string, answer: string) {
+  if (tone !== 'mixed' || /short|brief|sirf|सिर्फ|छोटा/i.test(input) || !answer.trim() || exclude.test(input) || exclude.test(answer) ||
+      /crush|breakup|chhod|chod kar|छोड़|ब्रेकअप|serious|distress|sorry|गलती/i.test(answer)) {
+    streak.reset();
+    return '';
+  }
+  return streak.step(input) ? rotate('crush', crushJokes) : '';
+}
 
 export function setBanterFromSpeech(text: string) {
   const words = text.toLowerCase().replace(/[.,!।\s]/gu, '').replace(/^(ultron|bhai|please|भाई|अल्ट्रॉन)+/, '');
@@ -41,10 +61,10 @@ export function setBanterFromSpeech(text: string) {
 
 export function dostStyle() {
   const style = tone === 'mixed'
-    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual turn pe pehle hi lafzon mein tu-tera aur ek seedhi gaali naturally ghusa. Hello pe "Haan be saale, bol", jaldi pe "Ruk be bakchod, kar raha hoon", kaam khatam pe "Le kamine, ho gaya". Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Bina pooche desi gaali, kaam ka taana, Gen-Z joke aur kabhi kabhi fictional crush ya breakup joke khud badal badal ke bol. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Pehle asli jawab de, phir uski exact baat ki ek detail pakad, usi se mazaak bana. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Sirf gaali bol ke baat khatam mat kar. Ek hi punchline do baar mat bol. Agar woh chhota jawab maange toh uski maan. Misal: ' + mixedLine('general')
+    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual turn pe pehle hi lafzon mein tu-tera aur ek seedhi gaali naturally ghusa. Pichhle 10 jawaabon ki opening, gaali aur punchline dobara mat bol. Har baar sentence ki shuruaat gaali se bhi mat kar. Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Desi gaali, task ka taana aur Gen-Z joke badal badal ke bol. Personal joke app alag se select karta hai, khud se ex ki kahani mat bana. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Pehle asli jawab de, phir uski exact baat ki ek detail pakad, usi se mazaak bana. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Sirf gaali bol ke baat khatam mat kar. Ek hi punchline do baar mat bol. Agar woh chhota jawab maange toh uski maan. Aaj ka andaaz, copy mat kar: ' + rotate('general', bank.general)
     : tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
-    : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Misal: "Haan be saale, bol." "Abe bakchod, kar raha hoon." "Le kamine, file khul gayi." "Oye harami, ruk zara." "Kya chutiyaap hai ye?" Ek hi gaali baar baar mat bol.';
+    : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Ek hi gaali baar baar mat bol. Is baar ka lafz: ' + rotate('addresses', addresses);
   return `Fardeen ka desi Gen-Z dost ban. ${style}
 Gaali on se seedhi gaali, roast on se purane taane, mazaak band ya gaali band se dono off. User ki latest choice maan. Gaalibaaz on matlab mix, Gaalibaaz off matlab seedhi baat. Serious kaam mein bhi casual reh. Emergency ya personal distress mein bina gaali ke madad kar. Pehle tool chala, phir asli result bata. Sleep pe bina bole turant tool chala.
 Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jod. Act mode mein seedha kaam kar. Guide mode mein seedhe steps de. Jo pehle bata chuka hai use dobara mat pooch. Purani chat sirf context hai, purane actions mat dohra. Agar zaroori detail sach mein missing hai toh ek hi chhote sawaal mein pooch. Bina clear permission message send, delete ya overwrite mat kar. Gaalibaaz mode ke bahar crush joke sirf maangne pe. Asli relationship ya rejection assume mat kar. Kisi aur ke message, documents, ya code mein ye style mat daal. `;
@@ -52,9 +72,7 @@ Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jo
 
 
 function rotate(key: string, pool: string[]) {
-  const i = positions.get(key) ?? Math.floor(Math.random() * pool.length);
-  positions.set(key, (i + 1) % pool.length);
-  return pool[i];
+  return deck.take(key, pool);
 }
 
 function category(tool: string, args: Record<string, unknown>) {
@@ -68,11 +86,11 @@ export function requestedRoast(input: string) {
   if (tone === 'off') return;
   const words = input.toLowerCase().replace(/[.,!।\s]/gu, '').replace(/^(bhai|ultron|भाई|मेरा|mera)+/, '');
   if (/^(mujhe|mereko|ek|मुझे|एक)?(gaali|gali|गाली)(de|dena|do|suna|sunao|दे|दो|सुना|सुनाओ)(na|be|bhai|ना|भाई)?$/.test(words))
-    return rotate('reactions', reactions);
+    return rotate('reactions', callouts);
   if (/^(crush|breakup|personal|ladki|क्रश|ब्रेकअप|पर्सनल)(wala|वाला)?(roast|रोस्ट)(kar|karo|कर|करो|suna|सुना)?$/.test(words))
     return rotate('crush', crushJokes);
   if (/^(roastme|roastkar|roastsuna|रोस्टकर|रोस्टसुना)$/.test(words))
-    return rotate('general', bank.general);
+    return anyRoast();
 }
 
 export function taskTaunt(tool: string, args: Record<string, unknown>, now = Date.now()) {
@@ -102,7 +120,9 @@ const quickReplies = [
   'Le be saale!', 'Haan be, bakchod!', 'Chal be kamine!', 'Bas itna hi, saale!',
   'Full mauj, harami!', 'Lo ji, bakchodi khatam!', 'Apna scene hai, saale!',
 ];
-const greetings = ['Haan be saale, bol!', 'Oye bakchod, kya scene hai?', 'Abe harami, aa gaya tu!', 'Bol be kamine!'];
+const greetings = ['Haan be saale, bol!', 'Oye bakchod, kya scene hai?', 'Abe harami, aa gaya tu!', 'Bol be kamine!',
+  'Kya haal, mere bakchod?', 'Aa gaye janaab, ab bol be!', 'Haan oye nautanki!', 'Kya scene hai, saale?',
+  'Abe Fardeen, aaj kiski shaamat hai?', 'Sun raha hoon, kamine!', 'Arre oye, kya chal raha hai?', 'Aaja be badmaash!'];
 const hurry = ['Ruk be saale!', 'Abe bakchod, sabr!', 'Haan haan, kamine!'];
 const familiar = /\b(saa?l[ae]y?|bakcho\w*|kamin\w*|haraam\w*|harami|chutiy\w*|chomu|dhakkan|gadhe|nalayak|besharam|chutiye)\b|साल[ेा]|बकचो|कमीने|हरामी|चूतिय|चुतिय|ढक्कन|गधे/i;
 const exclude = /\b(emergency|grief|died|death|hurt|panic|suicid\w*|depress\w*|sad|hospital|help me|scared|breakup|accident|pain|mar gaya|udaas|pareshan|serious|password|otp|email|mail|message|whatsapp|draft|translate|translation|verbatim|exact|only|json|code only|no jokes?|stop|sorry|failed|error|gaalibaaz|roast|gaali)\b|दर्द|मौत|परेशान|गाली|दुख|उदास|मदद|मैसेज|अनुवाद|अस्पताल|मर गया|नहीं हो पाया|^\s*[\[{]|```/i;
@@ -118,6 +138,8 @@ export function casualLine(input: string, answer: string) {
 }
 
 export function styleReply(input: string, answer: string) {
+  const personal = personalComeback(input, answer);
+  if (personal) return answer.trim() + ' ' + personal;
   const line = casualLine(input, answer);
   if (!line) return answer;
   const clean = answer.replace(/^(?:hello|hey|hi|namaste|sure|of course|certainly|bilkul|ji|नमस्ते|जी)(?:[ ,!.।]+|$)/i, '').trim();
@@ -135,6 +157,14 @@ const callTopics: Array<[RegExp, string]> = [
   [/file|folder|फाइल|फ़ाइल|फोल्डर/i, 'manage_file'],
 ];
 const callOpeners = [
+  'Kya scene hai, kamine? Aaj teri entry pe background music reh gaya.',
+  'Oye Fardeen, haazri lag gayi. Ab kaand ki details de.',
+  'Abe bakchod, meri chai abhi garam hi thi. Teri timing ka jawaab nahi.',
+  'Aa gaya mera overtime. Bol be saale, kaisa hai?',
+  'Waah miyaan, badi tameez se hello bola. Aage kya lafda hai?',
+  'Oye nautanki, awaaz aa rahi hai. Ab apni film shuru kar.',
+  'Abe oye, tu aur itni seedhi shuruaat? Kuch toh gadbad hai.',
+  'Kamine, teri hello mein bhi ek pending kaam sunai de raha hai.',
   'Abe saale, itni shareef entry? Seedha bol, aaj kya kaand hua.',
   'Oye bakchod, badi yaad aayi! Chalo, aaj ki bakchodi shuru karte hain.',
   'Abe kamine, aa gaya tu! Main soch hi raha tha aaj itni shaanti kyun hai.',
@@ -144,6 +174,8 @@ const bored = [
   'Oye bakchod, boredom ka ilaaj bhi main karun? Chal, apni last search bata. Uspe tera roast banta hai.',
 ];
 export function liveBanter(input: string, answer: string) {
+  const personal = personalComeback(input, answer);
+  if (personal) return personal;
   if (tone !== 'mixed' && tone !== 'roast') return casualLine(input, answer);
   if (!input.trim() || !answer.trim() || exclude.test(input) || exclude.test(answer) ||
       /short|brief|one word|sirf|bas jawab|chhota|छोटा|सिर्फ|चुप|बस जवाब/i.test(input) ||
