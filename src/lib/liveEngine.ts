@@ -1,6 +1,6 @@
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
-import { attachRoastCue, dostStyle } from './roast';
+import { requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -325,7 +325,11 @@ Rules:
                 silenceDurationMs: 650,
               },
             },
-            ...(hasNativePc ? { tools: [{ functionDeclarations: allowedTools }] } : {}),
+            ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
+              name: 'requested_roast',
+              description: 'Only for direct roast requests. Say the returned joke once. Use crush only when explicitly asked for a crush, personal or breakup roast.',
+              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush'] } }, required: ['style'] },
+            }] }] } : {}),
             inputAudioTranscription: {},
             outputAudioTranscription: {},
           },
@@ -429,7 +433,7 @@ Rules:
           const responses: Array<Record<string, unknown>> = [];
           try {
             for (const fc of toolCall.functionCalls) {
-              const callKey = fc.id || `${fc.name}-${JSON.stringify(fc.args || {})}`;
+              const callKey = fc.id || (fc.name === 'requested_roast' ? crypto.randomUUID() : '') || `${fc.name}-${JSON.stringify(fc.args || {})}`;
               const actionHash = `${fc.name}:${JSON.stringify(fc.args || {})}`;
               const lastDoneAt = this.completedActionTimes.get(actionHash) || 0;
               if (this.executedCallIds.has(callKey) || Date.now() - lastDoneAt < 2500) {
@@ -454,6 +458,11 @@ Rules:
               }
 
               const args = fc.args || {};
+              if (fc.name === 'requested_roast') {
+                const joke = requestedRoast(args.style === 'crush' ? 'crush roast' : 'roast me');
+                responses.push({ id: fc.id, name: fc.name, response: { joke: joke ?? 'Roast off hai.' } });
+                continue;
+              }
               this.callbacks.onToolStep({ tool: fc.name, args });
               if (VISUAL_TOOLS.has(fc.name)) {
                 this.callbacks.onAutoSkydive?.(fc.name, args);

@@ -20,3 +20,18 @@ test('office tasks rotate contextual jokes and finish without a follow-up', () =
   assert.match(first, /report|font/);
   assert.notEqual(first, cue());
 });
+import {bank, crushJokes} from '../src/lib/banterBank.ts';
+import {requestedRoast} from '../src/lib/roast.ts';
+test('2000 task combinations and 25 explicit fictional crush jokes', () => {
+  setBanterFromSpeech('roast on');
+  const all = Object.values(bank).flat();
+  assert.equal(new Set(all).size, 2000);
+  assert.ok(all.every(x => !x.includes('undefined')));
+  assert.equal(new Set(crushJokes).size, 25);
+  assert.equal(requestedRoast('mera breakup hua'), undefined);
+  assert.equal(new Set(Array.from({length:25}, () => requestedRoast('crush roast'))).size, 25);
+  assert.ok(crushJokes.includes(requestedRoast('ब्रेकअप रोस्ट कर')));
+  assert.ok(bank.general.includes(requestedRoast('roast me')));
+  setBanterFromSpeech('mazaak band');
+  assert.equal(requestedRoast('personal roast'), undefined);
+});

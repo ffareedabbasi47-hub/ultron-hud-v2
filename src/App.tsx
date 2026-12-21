@@ -1,4 +1,4 @@
-import { taskTaunt, setBanterFromSpeech } from './lib/roast';
+import { requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type {
@@ -572,6 +572,13 @@ export default function App() {
       if (busy) return;
       setBanterFromSpeech(prompt);
       setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: prompt, timestamp: nowStamp(), mode }]);
+
+      const joke = requestedRoast(prompt);
+      if (joke) {
+        setMessages(prev => [...prev, { id: 'j-' + Date.now(), role: 'ultron', text: joke, timestamp: nowStamp(), mode }]);
+        speak(joke);
+        return;
+      }
 
       if (!apiKey.trim() && window.ultronNative?.pcExec && /^open\s+(.+)/i.test(prompt)) {
         const target = prompt.replace(/^open\s+/i, '').trim();
