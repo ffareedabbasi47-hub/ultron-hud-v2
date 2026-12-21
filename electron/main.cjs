@@ -1017,7 +1017,8 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
       sendPet({ mode: 'working', status: `Play: ${String(args.query || '').slice(0, 10)}` }, true);
       yieldMainWindow();
       const res = await pc.playVideo(args);
-      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? 'Playing video' : 'Play err' }, true);
+      logLine(`play_video query=${JSON.stringify(args.query || '')} ok=${res.ok} source=${res.source || '-'} videoId=${res.videoId || '-'} fallback=${Boolean(res.fallbackSearch)}`);
+      sendPet({ mode: res.ok ? 'done' : 'error', status: res.ok ? (res.fallbackSearch ? 'YT search' : 'Playing video') : 'Play err' }, true);
       return res;
     }
     case 'whatsapp_action': {

@@ -350,6 +350,16 @@ async function openTarget(target) {
   if (!raw) return { ok: false, error: 'Empty target' };
 
   if (/^https?:\/\//i.test(raw)) {
+    // If Gemini accidentally passes a YouTube search results URL to open_app, resolve & auto-play the actual video!
+    try {
+      const u = new URL(raw);
+      if (/(^|\.)youtube\.com$/i.test(u.hostname) && u.pathname === '/results') {
+        const sq = u.searchParams.get('search_query');
+        if (sq && sq.trim()) {
+          return await playVideo({ query: sq.trim(), platform: 'youtube' });
+        }
+      }
+    } catch {}
     await shell.openExternal(raw);
     return { ok: true, opened: raw, kind: 'url' };
   }
@@ -641,28 +651,126 @@ function disposeWorker() {
   pending.clear();
 }
 
-function fetchYouTubeFirstVideoId(query) {
+function fetchYouTubeViaInnerTube(query) {
   return new Promise((resolve) => {
-    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    const body = JSON.stringify({
+      context: {
+        client: {
+          clientName: 'WEB',
+          clientVersion: '2.20250101.00.00',
+          hl: 'en',
+          gl: 'IN',
+        },
+      },
+      query,
+    });
+    const req = https.request(
+      'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-IN,en;q=0.9',
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => {
+          data += chunk;
+          if (data.length > 3500000) res.destroy();
+        });
+        res.on('end', () => {
+          try {
+            const json = JSON.parse(data);
+            const sections = json?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+            for (const s of sections) {
+              const items = s?.itemSectionRenderer?.contents || [];
+              for (const it of items) {
+                const vr = it?.videoRenderer;
+                if (vr?.videoId && /^[a-zA-Z0-9_-]{11}$/.test(vr.videoId)) {
+                  const title = Array.isArray(vr.title?.runs)
+                    ? vr.title.runs.map((r) => r.text || '').join('').trim()
+                    : (vr.title?.simpleText || query);
+                  const channel = vr.ownerText?.runs?.[0]?.text || '';
+                  return resolve({ id: vr.videoId, title: title || query, channel, source: 'innertube' });
+                }
+              }
+            }
+          } catch {}
+          resolve(null);
+        });
+      }
+    );
+    req.setTimeout(6500, () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+    req.write(body);
+    req.end();
+  });
+}
+
+function fetchYouTubeViaHtml(searchUrl, query) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
     const req = https.get(
-      url,
-      { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36', 'Accept-Language': 'en-IN,en;q=0.9' } },
+      searchUrl,
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-IN,en;q=0.9',
+        },
+      },
       (res) => {
         let html = '';
         res.on('data', (chunk) => {
           html += chunk;
-          if (html.length > 650000) res.destroy();
+          const vrMatch = html.match(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"/);
+          if (vrMatch) {
+            const idx = vrMatch.index || 0;
+            const snippet = html.slice(idx, idx + 1500);
+            const titleM = snippet.match(/"title":\{"runs":\[\{"text":"([^"]{1,160})"\}/);
+            res.destroy();
+            return done({ id: vrMatch[1], title: titleM ? titleM[1] : query, source: 'html' });
+          }
+          // YouTube desktop <head> alone exceeds 850KB — allow up to 2.8MB!
+          if (html.length > 2800000) res.destroy();
         });
         res.on('close', () => {
-          const m = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
-          const titleM = html.match(/"title":\{"runs":\[\{"text":"([^"]{3,100})"\}\]/);
-          resolve(m ? { id: m[1], title: titleM ? titleM[1] : query } : null);
+          if (settled) return;
+          const vr = html.match(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"/);
+          const anyId = vr || html.match(/"watchEndpoint":\{"videoId":"([a-zA-Z0-9_-]{11})"/);
+          if (anyId) {
+            const idx = anyId.index || 0;
+            const snippet = html.slice(idx, idx + 1500);
+            const titleM = snippet.match(/"title":\{"runs":\[\{"text":"([^"]{1,160})"\}/);
+            return done({ id: anyId[1], title: titleM ? titleM[1] : query, source: 'html' });
+          }
+          done(null);
         });
       }
     );
-    req.setTimeout(6000, () => { req.destroy(); resolve(null); });
-    req.on('error', () => resolve(null));
+    req.setTimeout(7500, () => { req.destroy(); done(null); });
+    req.on('error', () => done(null));
   });
+}
+
+async function fetchYouTubeFirstVideoId(query) {
+  // 1) Primary: clean InnerTube JSON API (fast, skips ads/channels/playlists, immune to HTML bloat)
+  const viaApi = await fetchYouTubeViaInnerTube(query);
+  if (viaApi?.id) return viaApi;
+  // 2) Fallback: full desktop search HTML (up to 2.8MB, early exit on first videoRenderer)
+  const desktopUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  const viaHtml = await fetchYouTubeViaHtml(desktopUrl, query);
+  if (viaHtml?.id) return viaHtml;
+  // 3) Fallback: lightweight mobile search HTML
+  const mobileUrl = `https://m.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  return fetchYouTubeViaHtml(mobileUrl, query);
 }
 
 async function playVideo({ query = '', platform = 'youtube' } = {}) {
@@ -679,22 +787,22 @@ async function playVideo({ query = '', platform = 'youtube' } = {}) {
         if (match) {
           const full = path.join(d, match);
           await shell.openPath(full);
-          return { ok: true, platform: 'local', path: full, title: match };
+          return { ok: true, platform: 'local', path: full, title: match, playing: true };
         }
       } catch {}
     }
   }
 
-  // Auto-resolve FIRST real YouTube videoId and launch direct autoplay URL!
+  // Auto-resolve FIRST real YouTube videoId and launch direct watch+autoplay URL!
   const hit = await fetchYouTubeFirstVideoId(q);
   if (hit?.id) {
     const watchUrl = `https://www.youtube.com/watch?v=${hit.id}&autoplay=1`;
     await shell.openExternal(watchUrl);
-    return { ok: true, platform: 'youtube', videoId: hit.id, title: hit.title, url: watchUrl, playing: true };
+    return { ok: true, platform: 'youtube', videoId: hit.id, title: hit.title, channel: hit.channel || '', source: hit.source, url: watchUrl, playing: true };
   }
   const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
   await shell.openExternal(searchUrl);
-  return { ok: true, platform: 'youtube', url: searchUrl, fallbackSearch: true };
+  return { ok: true, platform: 'youtube', url: searchUrl, playing: false, fallbackSearch: true, note: 'Could not auto-resolve direct video ID; opened search results.' };
 }
 
 module.exports = {
