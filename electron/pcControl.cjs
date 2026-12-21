@@ -80,6 +80,9 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class UInput {
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
@@ -97,7 +100,7 @@ public class UInput {
   public static IntPtr GetTopNonUltronWindow() {
     IntPtr found = IntPtr.Zero;
     EnumWindows((hWnd, lp) => {
-      if (!IsWindowVisible(hWnd)) return true;
+      if (IsIconic(hWnd) || !IsWindowVisible(hWnd)) return true;
       int len = GetWindowTextLength(hWnd);
       if (len <= 0) return true;
       StringBuilder sb = new StringBuilder(len + 1);
@@ -191,7 +194,7 @@ async function runFastValue(cmd, timeoutMs = 6500) {
     const b64Wrap = `try { $__out = (& { ${cmd} } | Out-String).Trim(); $__b = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($__out)); Write-Output "__ULTRON_RES__${id}|B64:$__b" } catch { Write-Output "__ULTRON_RES__${id}|$($_.Exception.Message)" }\n`;
     void wrapped;
     try {
-      p.stdin.write(b64Wrap);
+      p.stdin.write(b64Wrap + '\n');
     } catch (err) {
       clearTimeout(timer);
       pending.delete(id);
@@ -912,24 +915,26 @@ async function windowsSetting({ action = '', value = '' } = {}) {
     // 2) Close local video players (VLC / Media Player / Movies & TV)
     // 3) Focus any browser window playing YouTube/Netflix/video and close ONLY that tab (Ctrl+W)!
     const cmd = `
-$wsh = New-Object -ComObject WScript.Shell
-$wsh.SendKeys([char]178)
+[UInput]::keybd_event(178,0,1,[UIntPtr]::Zero)
+[UInput]::keybd_event(178,0,3,[UIntPtr]::Zero)
 $closedPlayers = 0
 $vidProcs = Get-Process | Where-Object { $_.ProcessName -match '^(vlc|wmplayer|Microsoft\\.Media\\.Player|Video\\.UI|mpv|PotPlayer)' }
 foreach ($vp in $vidProcs) {
-  if ($vp.CloseMainWindow()) { $closedPlayers++ } else { Stop-Process -Id $vp.Id -Force -ErrorAction SilentlyContinue; $closedPlayers++ }
+  if ($vp.CloseMainWindow()) { $closedPlayers++ }
 }
 $closedTab = $false
 $ytWin = Get-Process | Where-Object {
-  $_.MainWindowHandle -ne 0 -and $_.ProcessName -ne 'ULTRON' -and
-  ($_.MainWindowTitle -match 'YouTube|Netflix|Hotstar|Prime Video|Vimeo|Dailymotion|Watch')
+  $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(chrome|msedge|firefox|brave|opera|vivaldi)$' -and
+  ($_.MainWindowTitle -match 'YouTube|Netflix|Hotstar|Prime Video|Vimeo|Dailymotion')
 } | Select-Object -First 1
 if ($ytWin) {
   [UInput]::ShowWindow($ytWin.MainWindowHandle, 9) | Out-Null
   [UInput]::SetForegroundWindow($ytWin.MainWindowHandle) | Out-Null
   Start-Sleep -Milliseconds 180
-  [System.Windows.Forms.SendKeys]::SendWait('^w')
-  $closedTab = $true
+  if ([UInput]::GetForegroundWindow() -eq $ytWin.MainWindowHandle) {
+    [System.Windows.Forms.SendKeys]::SendWait('^w')
+    $closedTab = $true
+  }
 }
 "players=$closedPlayers|tab=$closedTab"
 `;
@@ -941,46 +946,25 @@ if ($ytWin) {
     const cmd = `
 $hwnd = [UInput]::GetTopNonUltronWindow()
 if ($hwnd -eq [IntPtr]::Zero) { throw 'No open user window found' }
-$pidOut = 0
-[UInput]::GetWindowThreadProcessId($hwnd, [ref]$pidOut) | Out-Null
-$proc = Get-Process -Id $pidOut -ErrorAction SilentlyContinue
-$title = if ($proc) { "$($proc.ProcessName)|$($proc.MainWindowTitle)" } else { "window" }
-[UInput]::ShowWindow($hwnd, 9) | Out-Null
-[UInput]::SetForegroundWindow($hwnd) | Out-Null
-Start-Sleep -Milliseconds 120
-$did = $false
-if ($proc) { $did = $proc.CloseMainWindow() }
-if (-not $did) { [System.Windows.Forms.SendKeys]::SendWait('%{F4}'); $did = $true }
-"$title"
+if (-not [UInput]::PostMessage($hwnd,16,[IntPtr]::Zero,[IntPtr]::Zero)) { throw 'Window refused WM_CLOSE' }
+"Close requested"
 `;
     const r = await runFastValue(cmd, 5500);
-    return r.ok ? { ok: true, action: act, closed: r.value } : { ok: false, error: r.error };
+    return r.ok ? { ok: true, action: act, closeRequested: r.value } : { ok: false, error: r.error };
   }
 
   if (act === 'close_all_windows' || act === 'close_all' || act === 'go_home' || act === 'home_close_all') {
     const minimizeAfter = act === 'go_home' || act === 'home_close_all';
     const cmd = `
-$wsh = New-Object -ComObject WScript.Shell
-$wsh.SendKeys([char]178)
-$skip = @('ULTRON','explorer','dwm','TextInputHost','SearchHost','ShellExperienceHost','StartMenuExperienceHost','RuntimeBroker','sihost','ctfmon','LockApp')
+[UInput]::keybd_event(178,0,1,[UIntPtr]::Zero)
+[UInput]::keybd_event(178,0,3,[UIntPtr]::Zero)
+$skip = @('ULTRON','electron','explorer','dwm','TextInputHost','SearchHost','ShellExperienceHost','StartMenuExperienceHost','RuntimeBroker','sihost','ctfmon','LockApp')
 $targets = @(Get-Process | Where-Object {
   $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle.Trim() -ne '' -and ($skip -notcontains $_.ProcessName)
 })
 $closed = 0
-$ids = @()
 foreach ($p in $targets) {
-  $ids += $p.Id
-  try {
-    if ($p.CloseMainWindow()) { $closed++ }
-  } catch {}
-}
-Start-Sleep -Milliseconds 420
-# Force-close any stubborn user app windows still hanging around
-foreach ($id in $ids) {
-  $still = Get-Process -Id $id -ErrorAction SilentlyContinue
-  if ($still -and ($skip -notcontains $still.ProcessName) -and $still.MainWindowHandle -ne 0) {
-    try { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; $closed++ } catch {}
-  }
+  try { if ($p.CloseMainWindow()) { $closed++ } } catch {}
 }
 # Also close stray File Explorer folder windows safely (without killing desktop shell)
 try {
@@ -988,8 +972,8 @@ try {
   foreach ($w in @($shellApp.Windows())) {
     try { $w.Quit(); $closed++ } catch {}
   }
-  ${minimizeAfter ? '$shellApp.MinimizeAll()' : ''}
 } catch {}
+${minimizeAfter ? '(New-Object -ComObject Shell.Application).MinimizeAll()' : ''}
 "$closed"
 `;
     const r = await runFastValue(cmd, 8500);

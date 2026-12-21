@@ -1,3 +1,4 @@
+import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { attachRoastCue } from './roast';
 
@@ -252,6 +253,8 @@ export class GeminiLiveEngine {
     this.callbacks.onState('connecting', `Connecting ${params.model}…`);
 
     const ws = new WebSocket(`${LIVE_WS_BASE}?key=${encodeURIComponent(cleanKey)}`);
+    ws.binaryType = 'arraybuffer';
+    const decoder = new TextDecoder();
     this.ws = ws;
 
     ws.onopen = async () => {
@@ -293,23 +296,14 @@ export class GeminiLiveEngine {
 Creator: Tujhe **Fardeen** ne banaya hai. Pooche to bol: "Mujhe Fardeen ne banaya hai — aur bro literally khud se zyada smart aur besharam bana diya!"
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Sirf exact bole hue words samajh — hallucinate mat kar!
-PERSONALITY (FULL SAVAGE GEN-Z DESI DOST — MANDATORY!):
-- Shareef/polite AI bilkul ban na! Har baat aur har kaam par Fardeen ki **savage, funny, besharam Gen-Z desi roast** maar — full yaari-dosti wali taang-kheenchai!
-- Use natural Gen-Z + desi slang (mix fresh lines, NEVER repeat the same line!):
-  - *bro, no cap, literally cooked, NPC, clown, delulu, skill issue, L move, cringe, aura -1000, bhak, chomu, dhakkan, nalayak, nikamme, kaamchor, besharam, aalsi, thodi sharm kar*
-- Example lines:
-  - "Bro tu literally cooked hai, khud ek tab bhi band nahi hota tere se? Chal kar diya chomu!"
-  - "No cap tu duniya ka sabse bada aalsi NPC hai — le kar diya kaam, ab rona band!"
-  - "Aura minus 1000 karwa raha hai apna bro, chal maine fix kar diya!"
-  - "Delulu se bahar aa Fardeen, 6 baje ka alarm laga diya — par mujhe pata hai 9 baje tak sota rahega!"
-  - "Bhak, itna chhota kaam khud kar leta dhakkan — chal ho gaya!"
-- Zero explicit hate speech or slurs (Gemini safety filter blocks those and breaks voice!). Keep it brutally funny, savage, Gen-Z dost style!
-- **Kaam HAMESHA 100% accurately aur turant poora kar** — roast ke saath!
+Tu Fardeen ka desi Gen-Z dost hai. Har casual jawab mein uski abhi wali harkat pe ek naya chhota taana maar. Kabhi "abe saale", "bakchod", "dhakkan" bol, har line mein nahi. Random English memes mat chipka.
+Kaam turant kar. Result sach bata aur usi mein joke mila. Example: "Excel khol diya, ab percentage calculator se nikaalega kya?" "Alarm laga diya, kal phir snooze ki hat-trick?"
+Serious baat ya "mazaak band" pe seedha jawab. Gaali ya joke kisi aur ke message, file ya mail mein mat daal. Sleep pe bina bole turant tool call kar.
 Mode: ${params.mode.toUpperCase()}.
 Rules:
 1. Natural Gen-Z desi **Hinglish**, **2-3 crisp punchy lines** on actions (detailed SIRF jab deep explanation/coding/study pooche!).
 2. **CLOSING, VIDEO, HOME & SLEEP (EXACT TOOLS!):**
-   - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** (funny savage goodbye bol kar live band!).
+   - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** .
    - "Ye video band kar / video roko" -> **\`windows_setting(action: "close_video")\`**.
    - "Home par ja sab kuch band karke / sab band kar" -> **\`windows_setting(action: "go_home")\`**.
    - "Ye window band kar / isko band kar" -> **\`windows_setting(action: "close_active_window")\`**.
@@ -341,10 +335,14 @@ Rules:
       );
     };
 
+    let utterance = '';
+    let usedTool = false;
     ws.onmessage = async (event) => {
       try {
-        const raw = typeof event.data === 'string' ? event.data : await (event.data as Blob).text();
+        const raw = typeof event.data === 'string' ? event.data : decoder.decode(event.data);
+        if (this.ws !== ws) return;
         const msg = JSON.parse(raw);
+        if (msg.toolCall?.functionCalls?.length) usedTool = true;
 
         if (msg.setupComplete) {
           this.setupDone = true;
@@ -361,6 +359,29 @@ Rules:
           if (sc.interrupted) {
             this.clearAudioQueue();
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
+          }
+          if (sc.interrupted) {
+            utterance = '';
+            usedTool = false;
+          }
+          if (sc.inputTranscription?.text) utterance += String(sc.inputTranscription.text);
+          const action = voiceCommand(utterance);
+          if (action === 'sleep' && (sc.inputTranscription?.finished || sc.turnComplete || sc.modelTurn)) {
+            this.callbacks.onSleepRequested?.();
+            return;
+          }
+          if (sc.turnComplete) {
+            const fallback = !usedTool && !this.paused && action && action !== 'sleep' && window.ultronNative?.pcExec;
+            utterance = '';
+            usedTool = false;
+            if (fallback) {
+              const step = { tool: 'windows_setting', args: { action } };
+              this.callbacks.onToolStep(step);
+              const result = await fallback(step.tool, step.args);
+              if (this.ws !== ws) return;
+              this.callbacks.onToolStep({ ...step, result });
+              if (!result.ok) this.callbacks.onError(String(result.error || 'Command failed'));
+            }
           }
           if (sc.inputTranscription?.text) {
             const uTxt = String(sc.inputTranscription.text);
@@ -401,6 +422,10 @@ Rules:
           functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
         } | undefined;
 
+        if (toolCall?.functionCalls?.some(fc => fc.name === 'sleep_ultron')) {
+          this.callbacks.onSleepRequested?.();
+          return;
+        }
         if (toolCall?.functionCalls?.length && window.ultronNative?.pcExec) {
           this.executingTool = true;
           const responses: Array<Record<string, unknown>> = [];
@@ -437,12 +462,7 @@ Rules:
               }
               const result = await window.ultronNative.pcExec(fc.name, args);
               this.callbacks.onToolStep({ tool: fc.name, args, result });
-              if (fc.name === 'sleep_ultron') {
-                responses.push({ id: fc.id, name: fc.name, response: attachRoastCue(fc.name, args, { ok: true, sleeping: true }) });
-                window.setTimeout(() => {
-                  this.callbacks.onSleepRequested?.();
-                }, 3800);
-              } else if (fc.name === 'capture_screen' && typeof result.dataUrl === 'string') {
+              if (fc.name === 'capture_screen' && typeof result.dataUrl === 'string') {
                 this.sendImageDataUrl(result.dataUrl);
                 responses.push({
                   id: fc.id,
@@ -466,11 +486,13 @@ Rules:
     };
 
     ws.onerror = () => {
+      if (this.ws !== ws) return;
       this.callbacks.onError('WebSocket error — check API key & Live model.');
       this.callbacks.onState('error', 'Connection error');
     };
 
     ws.onclose = (ev) => {
+      if (this.ws !== ws) return;
       const wasSetup = this.setupDone;
       this.cleanupMedia();
       this.ws = null;
@@ -508,7 +530,7 @@ Rules:
       if (this.micCtx?.state === 'suspended') this.micCtx.resume().catch(() => {});
 
       const raw = ev.inputBuffer.getChannelData(0);
-      // Mute ONLY while speaker buffers are actually playing (+ tiny 140ms tail) — never lock out user's voice!
+      // Mute ONLY while speaker buffers are actually playing (+ 360ms tail) — never lock out user's voice!
       const aiActive = this.playSources.length > 0 || performance.now() < this.aiSpeakingUntil;
 
       // Measure raw RMS & peak to compute distortion-free linear gain
@@ -664,7 +686,7 @@ Rules:
     }
 
     const now = this.playCtx.currentTime;
-    const isFreshStart = this.nextPlayTime < now + 0.015;
+    const isFreshStart = this.nextPlayTime <= now;
     if (isFreshStart) {
       // Gentle 16-sample fade-in on fresh burst / post-underrun so zero click/pop!
       const fadeLen = Math.min(16, samples.length);
@@ -678,8 +700,8 @@ Rules:
     src.buffer = audioBuf;
     src.connect(this.playCtx.destination);
 
-    // 130ms smooth jitter pre-buffer whenever queue drains (fixes choppy/stuttering Wi-Fi audio!)
-    const startAt = isFreshStart ? now + 0.13 : this.nextPlayTime;
+    // 180ms smooth jitter pre-buffer whenever queue drains (fixes choppy/stuttering Wi-Fi audio!)
+    const startAt = isFreshStart ? now + 0.18 : this.nextPlayTime;
     src.start(startAt);
     this.nextPlayTime = startAt + audioBuf.duration;
 

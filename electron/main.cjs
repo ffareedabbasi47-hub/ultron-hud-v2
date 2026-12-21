@@ -1322,6 +1322,7 @@ ipcMain.handle('ultron:pc-exec', async (_e, payload) => {
           connectedWindows.delete(cid);
         }
         const ext = await pc.windowsSetting(args);
+        if (!ext.ok) return ext;
         const totalClosed = closedInternal + (Number(ext.closedCount) || 0);
         logLine(`windows_setting ${act} internal=${closedInternal} external=${Number(ext.closedCount) || 0}`);
         sendPet({ mode: 'done', status: act === 'go_home' || act === 'home_close_all' ? 'Home clean!' : `Closed ${totalClosed}` }, true);

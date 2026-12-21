@@ -35,6 +35,7 @@ export function attachRoastCue(
   args: Record<string, unknown>,
   result: Record<string, unknown>
 ): Record<string, unknown> {
+  if (result.ok === false || result.error) return { ...result, _mandatory_reply_style: 'Failure sach bata, success claim mat kar.' };
   if (!ROAST_TOOLS.has(tool)) return result;
 
   let cue = GENERIC_ROASTS[idx++ % GENERIC_ROASTS.length];
@@ -47,10 +48,12 @@ export function attachRoastCue(
     cue = 'Iski aalsi neend ya bhoolne ki aadat par ek funny desi taunt maar kar confirm kar ki alarm/reminder lag gaya!';
   } else if (tool === 'windows_setting') {
     const act = String(args.action || '');
-    if (act === 'close_video' || act === 'video_stop') {
-      cue = 'Video band kar diya — ab ek funny taana maar ("finally kaam ki baat yaad aayi aalsi!" style).';
+    if (act === 'close_active_window') {
+      cue = 'Close request bheji. Ek taana maar, jaise "Abe saale, cross pe click karne ka bhi intern rakh liya?"';
+    } else if (act === 'close_video' || act === 'video_stop') {
+      cue = 'Video stop request bheji — ab ek funny taana maar ("finally kaam ki baat yaad aayi aalsi!" style).';
     } else if (act === 'go_home' || act === 'home_close_all' || act === 'close_all_windows') {
-      cue = 'Sab band karke home par aa gaya — nawab sahab par ek cheeky desi taunt maar!';
+      cue = 'Close request bheji, save prompts bache ho sakte hain — nawab sahab par ek cheeky desi taunt maar!';
     }
   } else if (tool === 'get_weather_location') {
     cue = 'Live time/mausam/location batate waqt ek funny desi comment maar (jaise bahar nikalne ya kambal me pade rehne par)!';
