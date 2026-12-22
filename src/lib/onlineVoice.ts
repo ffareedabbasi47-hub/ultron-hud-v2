@@ -21,7 +21,7 @@ export const mainAudio = {
   speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } },
 };
 
-export const delivery = `Use one consistent natural Indian Hinglish voice. Act the emotion through timing, pitch and volume. Never read stage directions or speak labels. On a roast, pause before the punchline and let out an occasional real short chuckle. Use a playful mock-shocked rise for surprises, a dry deadpan for sarcasm, excited warmth for wins, a sympathetic low tone for problems. Occasionally drop to a brief soft conspiratorial whisper for an aside, then return to normal. When asked to whisper or phusphusa ke bol, whisper the reply. No fake spelling of laughter.`;
+export const delivery = `Use one consistent natural Indian Hinglish voice. Act the emotion through timing, pitch and volume. Never read stage directions or speak labels. Keep the answer and roast flowing together with an occasional brief chuckle. Use a playful mock-shocked rise for surprises, a dry deadpan for sarcasm, excited warmth for wins, a sympathetic low tone for problems. Occasionally drop to a brief soft conspiratorial whisper for an aside, then return to normal. When asked to whisper or phusphusa ke bol, whisper the reply. No fake spelling of laughter.`;
 
 export function wantsWhisper(input: string) {
   return /whisper|phu[st]phu[st]|fusfus|phusphus|धीरे से बोल|फुसफुस|फुसफुसा|धीमी आवाज/i.test(input);

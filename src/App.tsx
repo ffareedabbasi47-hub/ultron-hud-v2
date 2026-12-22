@@ -441,23 +441,23 @@ export default function App() {
         }
       },
       onUtterance: syncTone,
-      onTranscript: (role, text) => {
+      onTranscript: (role, text, turnId) => {
         if (!text.trim()) return;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           const normIncoming = text.trim().toLowerCase();
-          if (last && last.role === role) {
+          if (last && last.role === role && (!turnId || last.id === turnId)) {
             const age = Date.now() - Number(last.id.split('-')[1] || 0);
             const normLast = last.text.trim().toLowerCase();
             // Hard dedup: suppress exact duplicate replay or repeated suffix
             if (age < 8000 && normIncoming.length >= 10 && (normLast === normIncoming || normLast.endsWith(normIncoming))) {
               return prev;
             }
-            if (age < 4000) {
+            if (turnId || age < 4000) {
               return [...prev.slice(0, -1), { ...last, text: `${last.text}${text}` }];
             }
           }
-          return [...prev, { id: `${role}-${Date.now()}`, role, text, timestamp: nowStamp(), mode }];
+          return [...prev, { id: turnId ?? `${role}-${Date.now()}`, role, text, timestamp: nowStamp(), mode }];
         });
       },
       onAudioLevel: (level, source) => {

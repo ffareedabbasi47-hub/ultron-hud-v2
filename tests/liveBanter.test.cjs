@@ -27,13 +27,14 @@ test('online-only readback waits for live audio, shares Charon and stops cleanly
   const transcript=[];
   const engine=new GeminiLiveEngine({onState(){},onAudioLevel(){},onTranscript(_,t){transcript.push(t)}});
   engine.ws={};
-  engine.extraTurn={input:'hello',answer:'Hello!'};
+  engine.playReminder();
+  assert.equal(sockets.length,0);
   engine.playSources=[{}];
-  engine.playExtra();
+  engine.readReminder('Meeting');
   assert.equal(sockets.length,0);
   engine.playSources=[];
-  engine.playExtra();
-  engine.playExtra();
+  engine.playReminder();
+  engine.playReminder();
   assert.equal(sockets.length,1);
   const ws=sockets[0];
   ws.onopen();
@@ -45,8 +46,8 @@ test('online-only readback waits for live audio, shares Charon and stops cleanly
   ws.receive({setupComplete:{}});
   assert.equal(transcript.length,0);
   ws.receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAA='}}]},turnComplete:true}});
-  assert.equal(transcript.length,1);
-  assert.equal(JSON.parse(ws.sent[1].realtimeInput.text).passage,transcript[0].trim());
+  assert.equal(transcript.length,0);
+  assert.equal(JSON.parse(ws.sent[1].realtimeInput.text).passage,'Meeting');
   sources[0].onended();
   assert.equal(engine.extraTimer,undefined);
   engine.readReminder('Meeting');
@@ -74,10 +75,10 @@ test('first scheduled response includes the playback lead and device estimates',
   engine.awaitingFirstAudio = true;
   engine.lastUserSpeechAt = performance.now();
   engine.enqueuePcm24('AAA=');
-  assert.ok(timing>=56 && timing<160);
-  assert.ok(Math.abs(engine.nextPlayTime-0.14)<0.00001);
+  assert.ok(timing>=121 && timing<250);
+  assert.ok(Math.abs(engine.nextPlayTime-0.205)<0.00001);
   engine.enqueuePcm24('AAA=');
-  assert.ok(Math.abs(engine.nextPlayTime-0.24)<0.00001);
+  assert.ok(Math.abs(engine.nextPlayTime-0.305)<0.00001);
 });
 
 test('screen sharing skips overlapping captures and never sends a stale frame during speech', async () => {
@@ -109,7 +110,7 @@ test('screen sharing skips overlapping captures and never sends a stale frame du
   assert.equal(socket.sent.length,1);
 });
 
-test('sustained quiet speech cancels pending banter before cloud transcription', async ()=>{
+test('sustained quiet speech cancels a playing reminder before cloud transcription', async ()=>{
   const engine=new GeminiLiveEngine({onAudioLevel(){}});
   WebSocket.OPEN=1;
   engine.ws=new WebSocket();
@@ -121,13 +122,13 @@ test('sustained quiet speech cancels pending banter before cloud transcription',
     createBiquadFilter:node,createScriptProcessor:node};
   window.setInterval=()=>1;
   await engine.attachMicPump();
-  engine.extraTurn={input:'hello',answer:'Hello!'};
+  engine.extraTimer=setTimeout(()=>{},1000);
   const feed=amp=>engine.micNode.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(256).fill(amp)}});
   feed(.001);
   feed(0);
   for(let i=0;i<5;i++) feed(.001);
-  assert.ok(engine.extraTurn);
+  assert.ok(engine.extraTimer);
   feed(.001);
-  assert.equal(engine.extraTurn,undefined);
+  assert.equal(engine.extraTimer,undefined);
   assert.equal(engine.ws.sent.length,8);
 });

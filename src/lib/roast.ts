@@ -60,7 +60,7 @@ export function setBanterFromSpeech(text: string) {
 
 export function dostStyle() {
   const style = tone === 'mixed'
-    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual turn mein sirf app se mila fresh address use kar. Apni taraf se gaali mat chun. Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Desi gaali, task ka taana aur Gen-Z joke badal badal ke bol. Personal joke app alag se select karta hai, khud se ex ki kahani mat bana. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Pehle asli jawab de, phir uski exact baat ki ek detail pakad, usi se mazaak bana. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Short answer maange toh chhota bol.'
+    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual turn mein sirf app se mila fresh address use kar. Apni taraf se gaali mat chun. Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Desi gaali, task ka taana aur Gen-Z joke badal badal ke bol. Personal joke app alag se select karta hai, khud se ex ki kahani mat bana. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Asli jawab mein hi mazaak piro. Alag punchline ya doosri opening mat jod. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Short answer maange toh chhota bol.'
     : tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
     : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Ek hi gaali baar baar mat bol. Sirf app ka fresh address use kar.';
@@ -81,8 +81,11 @@ function category(tool: string, args: Record<string, unknown>) {
   return tool === 'windows_setting' ? 'windows_setting' : 'general';
 }
 
-export function liveAddress() {
-  return tone === 'mixed' || tone === 'gaali' ? address() : undefined;
+export function liveAddress(input: string) {
+  if (tone !== 'mixed' && tone !== 'gaali') return '';
+  if (exclude.test(input) || /short|brief|one word|sirf|bas jawab|chhota|छोटा|सिर्फ|चुप|बस जवाब/i.test(input)) return '';
+  const personal = tone === 'mixed' && streak.step(input) ? rotate('crush', crushJokes) : '';
+  return address() + (personal ? ', ' + personal : '');
 }
 
 export function requestedRoast(input: string) {
@@ -108,7 +111,7 @@ export function taskTaunt(tool: string, args: Record<string, unknown>, now = Dat
 export function attachRoastCue(tool: string, args: Record<string, unknown>, result: Record<string, unknown>) {
   if (tone === 'off' || tool === 'sleep_ultron') return result;
   if (tone === 'mixed' && result.ok !== false && !result.error) {
-    return { ...result, _mandatory_reply_style: 'Result poora bata. Phir Fardeen ke liye isi kaam pe ek naya roast bol. File ya message mein mat daal. Andaaz: ' + mixedLine(category(tool, args)) };
+    return { ...result, _mandatory_reply_style: 'Result aur taana ek hi natural sentence mein bol. Alag se roast mat suna. File ya message mein mat daal. Andaaz: ' + mixedLine(category(tool, args)) };
   }
   if (tone === 'gaali') {
     const status = result.ok === false || result.error ? 'Failure sach bata.' : 'Asli result bata.';
@@ -140,33 +143,4 @@ export function styleReply(input: string, answer: string) {
   const clean = answer.replace(/^(?:hello|hey|hi|namaste|sure|of course|certainly|bilkul|ji|नमस्ते|जी)(?:[ ,!.।]+|$)/i, '').trim();
   if (/^(hi\b|hello|hey|हेलो|हाय)/i.test(input) && /help you|madad|सहायता|मदद/i.test(clean)) return line + ' bol, kya scene hai?';
   return clean ? line + ' ' + clean : line.slice(0,-1) + '!';
-}
-
-const callTopics: Array<[RegExp, string]> = [
-  [/video|youtube|reel|वीडियो|रील|यूट्यूब/i, 'play_video'],
-  [/alarm|snooze|utha dena|अलार्म|जगा देना/i, 'alarm_reminder'],
-  [/excel|spreadsheet|एक्सेल/i, 'office_excel'],
-  [/slides|ppt|presentation|प्रेजेंटेशन/i, 'office_powerpoint'],
-  [/code|coding|debug|bug|कोड|बग/i, 'run_command'],
-  [/chrome|app khol|open app|क्रोम|ऐप खोल/i, 'open_app'],
-  [/file|folder|फाइल|फ़ाइल|फोल्डर/i, 'manage_file'],
-];
-export function liveBanter(input: string, answer: string) {
-  const personal = personalComeback(input, answer);
-  if (personal) return personal;
-  if (tone !== 'mixed' && tone !== 'roast') return casualLine(input, answer).replace(/,$/, '!');
-  if (!input.trim() || !answer.trim() || exclude.test(input) || exclude.test(answer) ||
-      /short|brief|one word|sirf|bas jawab|chhota|छोटा|सिर्फ|चुप|बस जवाब/i.test(input) ||
-      /[?？]$/.test(answer.trim()) && !/help|madad|मदद|सहायता/i.test(answer)) return '';
-  if (answer.trim().split(/\s+/).length > 18 || answer.length > 140) {
-    if (tone !== 'mixed' || familiar.test(answer) || answer.length > 420) return '';
-    return casualSlang();
-  }
-  const topic = callTopics.find(([pattern]) => pattern.test(input))?.[1];
-  if (familiar.test(answer)) {
-    if (!topic || answer.trim().split(/\s+/).length > 6) return '';
-    return rotate(topic, bank[topic]).split(', ').slice(1).join(', ');
-  }
-  if (topic) return mixedLine(topic);
-  return tone === 'mixed' ? casualSlang() : rotate('all-roasts', roasts);
 }

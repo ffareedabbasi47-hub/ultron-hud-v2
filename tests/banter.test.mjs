@@ -75,22 +75,14 @@ test('plain chat gets slang without double roasting or changing a requested draf
   assert.equal(styleReply('hello', 'Hello.'), 'Hello.');
 });
 
-import {liveBanter} from '../src/lib/roast.ts';
-test('live roaster expands short answers, respects brief requests and skips very long answers', () => {
+import {liveAddress} from '../src/lib/roast.ts';
+test('one live cue respects brief requests, drafts and quiet mode',()=>{
   setTone('mixed');
-  assert.ok(slangGroups.flat().includes(liveBanter('hello','Hello!')));
-  const alarm = liveBanter('alarm laga', 'Done.');
-  assert.ok(bank.alarm_reminder.some(x => x.split(', ').slice(1).join(', ') === alarm.split(', ').slice(1).join(', ')));
-  const video = liveBanter('वीडियो चला', 'ठीक है।');
-  assert.ok(bank.play_video.some(x => x.split(', ').slice(1).join(', ') === video.split(', ').slice(1).join(', ')));
-  assert.equal(liveBanter('short answer please', 'OK'), '');
-  assert.equal(liveBanter('alarm laga', 'What time?'), '');
-  assert.equal(liveBanter('hey', 'Abe saale, bol!'), '');
-  setTone('off');setTone('mixed');
-  assert.ok(slangGroups.flat().includes(liveBanter('hello', 'Long detailed reply '.repeat(12))));
-  assert.equal(liveBanter('hello', 'Long detailed reply '.repeat(25)), '');
+  assert.ok(liveAddress('hello'));
+  assert.equal(liveAddress('short answer please'),'');
+  assert.equal(liveAddress('email draft kar'),'');
   setTone('off');
-  assert.equal(liveBanter('bore ho raha hu', 'OK'), '');
+  assert.equal(liveAddress('hello'),'');
 });
 test('ordinary annoyance does not change Gaalibaaz settings', () => {
   setTone('mixed');
@@ -122,7 +114,7 @@ test('deck resumes across restarts and stores only indices', () => {
 });
 test('chat and live share slang history and preserve drafts',()=>{
   setTone('gaali');
-  const lines = Array.from({length:66},(_,i)=>i%2 ? styleReply('hello','Oye harami, bol!') : liveBanter('hi','Hello!'));
+  const lines = Array.from({length:66},(_,i)=>i%2 ? styleReply('hello','Oye harami, bol!') : liveAddress('hi'));
   assert.ok(lines.every(x=>!x.includes('harami')));
   const ids = lines.map(x=>slangGroups.findIndex(group=>group.some(y=>y.split(',')[0]===x.split(/[!,]/)[0])));
   assert.ok(!ids.includes(-1));
@@ -149,8 +141,8 @@ test('personal joke every 3 to 5 casual replies and never on commands',()=>{
 });
 test('mixed mode shares personal counter across chat and voice',()=>{
   setTone('off');setTone('mixed');
-  const lines=Array.from({length:5},(_,i)=>i%2 ? styleReply('aur suna','Haan be') : liveBanter('hahaha','Haan be saale!'));
+  const lines=Array.from({length:5},(_,i)=>i%2 ? styleReply('aur suna','Haan be') : liveAddress('hahaha'));
   assert.equal(lines.filter(line=>crushJokes.some(j=>line.endsWith(j))).length,1);
   setTone('off');
-  assert.equal(liveBanter('haha','ok'),'');
+  assert.equal(liveAddress('haha'),'');
 });

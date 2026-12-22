@@ -1,8 +1,8 @@
 import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
-import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
-import { liveBanter, liveAddress, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
+import { liveAddress, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -14,7 +14,7 @@ export interface MicDeviceInfo {
 export interface LiveEngineCallbacks {
   onState: (state: LiveConnectionState, detail?: string) => void;
   onUtterance?: (text: string) => void;
-  onTranscript: (role: 'user' | 'ultron', text: string) => void;
+  onTranscript: (role: 'user' | 'ultron', text: string, turnId?: string) => void;
   onAudioLevel: (level: number, source: 'mic' | 'ai') => void;
   onMicTx?: (kbps: number) => void;
   onLatency: (ms: number) => void;
@@ -123,7 +123,6 @@ export class GeminiLiveEngine {
   private micSink: GainNode | null = null;
   private playCtx: AudioContext | null = null;
   private reminder?: string;
-  private extraTurn?: { input: string; answer: string };
   private extraTimer?: number;
   private extraPlaying = false;
   private typedInput = '';
@@ -290,11 +289,11 @@ export class GeminiLiveEngine {
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Chhoti pause, hesitation ya adhuri baat pe mat bol. Pehle poora sawaal sun, phir jawab ya tool call kar. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
 ${dostStyle()}
-In Gaalibaaz or gaali mode, for casual chat use requested_roast style address once per turn if available. Say the supplied address aloud exactly once with your actual answer, even in longer casual replies. Never invent a nickname or reuse a previous one. For tasks use only the result cue. Skip this for serious topics, drafts, sleep or brief replies.
+In Gaalibaaz or gaali mode, for casual chat silently call requested_roast style address ONCE BEFORE speaking. Wait for all tools, then give a single continuous spoken reply with the supplied wording and optional crush line woven in. No preamble, second answer or separate punchline. Use the opening address once. Any supplied joke is a theme to adapt into the answer itself, never a second statement. Skip it if unrelated. Never invent a nickname or reuse a previous one. For tasks use only the result cue. Skip this for serious topics, drafts, sleep or brief replies.
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-1. Natural Gen-Z desi **Hinglish**, live dost ki tarah baat kar. Gaalibaaz mode mein casual sawaal par 2-4 sentences, action par pehle result phir usi ka taana. Explanation maange toh dhang se samjha. "Ho gaya" pe mat ruk.
+1. Natural Gen-Z desi **Hinglish**, live dost ki tarah baat kar. Gaalibaaz mode mein casual sawaal par 2-4 sentences, action par result ke andar hi halka taana. Explanation maange toh dhang se samjha. "Ho gaya" pe mat ruk.
 Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har naye turn mein naya observation pakad.
 2. **CLOSING, VIDEO, HOME & SLEEP (EXACT TOOLS!):**
    - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** .
@@ -327,7 +326,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
       );
     };
 
-    let answer = '';
+    let turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
     let utterance = '';
     let usedTool = false;
     ws.onmessage = async (event) => {
@@ -335,7 +334,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
         const raw = typeof event.data === 'string' ? event.data : decoder.decode(event.data);
         if (this.ws !== ws) return;
         const msg = JSON.parse(raw);
-        if (msg.toolCall?.functionCalls?.length) usedTool = true;
+        if (msg.toolCall?.functionCalls?.some((fc: {name:string}) => fc.name !== 'requested_roast')) usedTool = true;
 
         if (msg.setupComplete) {
           this.setupDone = true;
@@ -353,15 +352,14 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
           if (sc.interrupted) {
             this.clearAudioQueue();
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
-            answer = '';
+            turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
             utterance = '';
             usedTool = false;
           }
           if (sc.inputTranscription?.text) {
-            this.cancelExtra();
+            this.cancelReminder();
             utterance += String(sc.inputTranscription.text);
           }
-          const turnInput = utterance || this.typedInput;
           const action = voiceCommand(utterance);
           if (action === 'sleep' && (sc.inputTranscription?.finished || sc.turnComplete || sc.modelTurn)) {
             this.callbacks.onSleepRequested?.();
@@ -389,14 +387,13 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
           }
           if (sc.outputTranscription?.text) {
             const rawTxt = String(sc.outputTranscription.text);
-            answer += rawTxt;
             const norm = rawTxt.trim().toLowerCase().replace(/\s+/g, ' ');
             const nowMs = Date.now();
             // Suppress exact duplicate AI transcript replays within 6s
             if (!(norm.length >= 12 && norm === this.lastAiTranscriptNorm && nowMs - this.lastAiTranscriptAt < 6000)) {
               this.lastAiTranscriptNorm = norm;
               this.lastAiTranscriptAt = nowMs;
-              this.callbacks.onTranscript('ultron', rawTxt);
+              this.callbacks.onTranscript('ultron', rawTxt, turnId);
             }
           }
           const parts: Array<Record<string, unknown>> = sc.modelTurn?.parts || [];
@@ -408,14 +405,11 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             }
           }
           if (sc.turnComplete) {
-            if (!sc.interrupted && !this.paused && answer && turnInput) {
-              this.extraTurn = { input: turnInput, answer };
-            }
-            answer = '';
+            turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
             this.typedInput = '';
             if (!this.paused) {
               this.callbacks.onState('listening', 'LISTENING');
-              this.playExtra();
+              this.playReminder();
             }
           }
         }
@@ -459,7 +453,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
               const args = fc.args || {};
               if (fc.name === 'requested_roast') {
-                const joke = args.style === 'address' ? liveAddress() : requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
+                const joke = args.style === 'address' ? liveAddress(utterance || this.typedInput) : requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
                 responses.push({ id: fc.id, name: fc.name, response: { joke: joke ?? 'Roast off hai.' } });
                 continue;
               }
@@ -544,10 +538,10 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
         this.callbacks.onAudioLevel(level, 'mic');
       }
 
-      // Stop a queued or playing aside before the server transcript arrives.
+      // Stop a playing reminder before the server transcript arrives.
       speechSamples = frame.speaking ? speechSamples + raw.length : 0;
-      if (speechSamples >= ctx.sampleRate * 0.096 && (this.extraTurn || this.extraTimer !== undefined)) {
-        this.cancelExtra();
+      if (speechSamples >= ctx.sampleRate * 0.096 && (this.extraTimer !== undefined)) {
+        this.cancelReminder();
       }
       if (frame.speaking && !aiActive) {
         this.lastUserSpeechAt = performance.now();
@@ -677,7 +671,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
   }
 
   private enqueuePcm24(base64: string) {
-    this.cancelExtra();
+    this.cancelReminder();
     if (!this.playCtx) return;
     if (this.playCtx.state === 'suspended') this.playCtx.resume().catch(() => {});
     const samples = base64ToFloat32Pcm24(base64);
@@ -707,7 +701,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     src.buffer = audioBuf;
     src.connect(this.playCtx.destination);
 
-    const lead = this.options.fastReply ? (this.playSources.length ? 0.085 : 0.04) : 0.12;
+    const lead = this.options.fastReply ? 0.105 : 0.15;
     const startAt = isFreshStart ? now + lead : this.nextPlayTime;
     src.start(startAt);
     if (this.awaitingFirstAudio && this.lastUserSpeechAt > 0) {
@@ -726,14 +720,13 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
       this.playSources = this.playSources.filter((s) => s !== src);
       if (this.playSources.length === 0) {
         this.callbacks.onAudioLevel(0, 'ai');
-        this.playExtra();
+        this.playReminder();
       }
     };
     void this.lastUnderrunAt;
   }
 
-  private cancelExtra() {
-    this.extraTurn = undefined;
+  private cancelReminder() {
     if (this.extraTimer === undefined) return;
     window.clearTimeout(this.extraTimer);
     this.extraTimer = undefined;
@@ -743,16 +736,13 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
   readReminder(text: string) {
     this.reminder = text;
-    this.playExtra();
+    this.playReminder();
   }
 
-  private playExtra() {
+  private playReminder() {
     if (this.playSources.length || this.paused || !this.ws || this.extraTimer !== undefined) return;
-    const reminder = this.reminder;
-    const whisper = !reminder && wantsWhisper(this.extraTurn?.input ?? '');
-    const line = reminder ?? (this.extraTurn ? liveBanter(this.extraTurn.input, this.extraTurn.answer) : '');
+    const line = this.reminder;
     this.reminder = undefined;
-    this.extraTurn = undefined;
     if (!line) return;
     const finish = () => {
       if (this.extraTimer !== timer) return;
@@ -760,16 +750,15 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
       this.extraTimer = undefined;
       this.extraPlaying = false;
       this.aiSpeakingUntil = performance.now() + 220;
-      if (this.reminder) queueMicrotask(() => this.playExtra());
+      if (this.reminder) queueMicrotask(() => this.playReminder());
       if (!this.paused && this.ws) this.callbacks.onState('listening', 'LISTENING');
     };
     const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, Math.max(22000, line.length * 180));
     this.extraTimer = timer;
     speakOutLoud(line, {
-      whisper,
+      whisper: false,
       onStart: () => {
         this.extraPlaying = true;
-        if (!reminder) this.callbacks.onTranscript('ultron', ' ' + line);
         this.callbacks.onState('speaking', 'SPEAKING');
       },
       onEnd: finish,
@@ -778,7 +767,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
   private clearAudioQueue() {
     this.reminder = undefined;
-    this.cancelExtra();
+    this.cancelReminder();
     this.typedInput = '';
     for (const s of this.playSources) {
       try {
