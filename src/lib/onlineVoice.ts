@@ -82,7 +82,7 @@ export function stopSpeaking() { cancel?.(); }
 // Audio-only reader: no microphone, screen capture, PC tools or action dispatch.
 export function speakOutLoud(text: string, options: {
   firstAudioTimeout?: number; retried?: boolean;
-  fast?: boolean; whisper?: boolean; enabled?: boolean; onStart?: () => void; onEnd?: () => void; onError?: () => void;
+  fast?: boolean; whisper?: boolean; enabled?: boolean; onStart?: (leadMs: number) => void; onEnd?: () => void; onError?: () => void;
 } = {}) {
   const {apiKey, model} = credentials;
   if (!text.trim() || options.enabled === false || !apiKey || !model) {
@@ -151,9 +151,10 @@ export function speakOutLoud(text: string, options: {
           if (next <= audio.currentTime) next = audio.currentTime + (options.fast && !started ? 0.045 : 0.15);
           src.onended = () => { if (--pending === 0 && complete) finish(); };
           pending++;
+          const leadMs = (next - audio.currentTime + (audio.outputLatency || 0) + (audio.baseLatency || 0)) * 1000;
           src.start(next);
           next += buf.duration;
-          if (!started) { started = true; watchdog(); options.onStart?.(); }
+          if (!started) { started = true; watchdog(); options.onStart?.(leadMs); }
         }
         if (content?.turnComplete) {
           complete = true;

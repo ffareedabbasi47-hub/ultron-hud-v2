@@ -230,3 +230,35 @@ test('no replay after the online reader has already started',()=>{
   assert.equal(sources.length,before+1);
   assert.equal(errors,1);
 });
+
+test('Fast replies validate once as soon as both final signals arrive, in either order',async()=>{
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>({getTracks:()=>[]})}});
+  for (const audioFirst of [true,false]) {
+    const transcript=[],timings=[];
+    const engine=new GeminiLiveEngine({onState(){},onAudioLevel(){},onLatency:ms=>timings.push(ms),
+      onTranscript:(role,text)=>transcript.push(text),onError:assert.fail});
+    await engine.connect({apiKey:'mock',model:'mock',mode:'act',streamScreen:false,fastReply:true});
+    const ws=engine.ws;
+    engine.lastUserSpeechAt=performance.now();
+    engine.awaitingFirstAudio=true;
+    const frame={modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm',data:'AAA='}}]}};
+    ws.receive({serverContent:{...frame,outputTranscription:{text:'Hello!'}}});
+    const reader=sockets.at(-1);
+    reader.onopen();
+    reader.receive({setupComplete:{}});
+    const signals=[{generationComplete:true},{outputTranscription:{finished:true}}];
+    if(!audioFirst) signals.reverse();
+    ws.receive({serverContent:signals[0]});
+    assert.equal(reader.sent.length,1);
+    ws.receive({serverContent:signals[1]});
+    assert.equal(reader.sent.length,2);
+    assert.equal(transcript.length,1);
+    reader.receive({serverContent:{...frame,turnComplete:true}});
+    assert.equal(timings.length,1);
+    assert.ok(timings[0]>=45);
+    ws.receive({serverContent:{turnComplete:true}});
+    assert.equal(transcript.length,1);
+    assert.equal(reader.sent.length,2);
+    engine.disconnect();
+  }
+});

@@ -332,6 +332,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     let utterance = '';
     let pending: {input:string; text:string; audio:string[]; streaming:boolean; played:boolean} | undefined;
     let explicitRoast = false;
+    let generationDone = false, transcriptDone = false, released = false;
     let usedTool = false;
     ws.onmessage = async (event) => {
       try {
@@ -354,6 +355,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
         const sc = msg.serverContent;
         if (sc) {
           if (sc.interrupted) {
+            generationDone = transcriptDone = released = false;
             pending = undefined;
             explicitRoast = false;
             this.clearAudioQueue();
@@ -369,7 +371,9 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             utterance += String(sc.inputTranscription.text);
           }
           const action = voiceCommand(utterance);
-          if (!sc.interrupted && orderedMode() && (sc.outputTranscription?.text || sc.modelTurn?.parts?.some((p: any) => p.inlineData?.data))) {
+          if (sc.generationComplete) generationDone = true;
+          if (sc.outputTranscription?.finished) transcriptDone = true;
+          if (!released && !sc.interrupted && orderedMode() && (sc.outputTranscription?.text || sc.modelTurn?.parts?.some((p: any) => p.inlineData?.data))) {
             pending ??= {input:'', text:'', audio:[], streaming:false, played:false};
           }
           if (pending) pending.input = utterance || this.typedQuestion || pending.input;
@@ -398,7 +402,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               this.callbacks.onTranscript('user', uTxt);
             }
           }
-          if (sc.outputTranscription?.text) {
+          if (!released && !sc.interrupted && sc.outputTranscription?.text) {
             const rawTxt = String(sc.outputTranscription.text);
             const norm = rawTxt.trim().toLowerCase().replace(/\s+/g, ' ');
             const nowMs = Date.now();
@@ -426,6 +430,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
           }
           const parts: Array<Record<string, unknown>> = sc.modelTurn?.parts || [];
           for (const part of parts) {
+            if (released || sc.interrupted) break;
             const inline = part.inlineData as { mimeType?: string; data?: string } | undefined;
             if (inline?.data && inline.mimeType?.startsWith('audio/pcm')) {
               if (pending && !pending.streaming) { pending.audio.push(inline.data); continue; }
@@ -434,7 +439,12 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               this.callbacks.onState('speaking', 'SPEAKING');
             }
           }
-          if (sc.turnComplete) {
+          // Audio and transcription can finish in either order. Keep tool and
+          // mic lifecycle tied to turnComplete, but do not wait out playback time.
+          const early = this.options.fastReply && generationDone && transcriptDone &&
+            pending?.text.trim() && pending.audio.length && !pending.streaming && !this.paused;
+          if (!released && (sc.turnComplete || early)) {
+            released = true;
             const reply = pending;
             pending = undefined;
             const explicit = explicitRoast;
@@ -454,6 +464,9 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               }
             }
             discardReader();
+          }
+          if (sc.turnComplete) {
+            generationDone = transcriptDone = released = false;
             turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
             if (!this.paused && !this.playSources.length && this.extraTimer === undefined) {
               this.callbacks.onState('listening', 'LISTENING');
@@ -503,6 +516,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               if (fc.name === 'requested_roast') {
                 if (args.style === 'casual') {
                   const { theme, ...cue } = cues.take(turnId, utterance.trim() || this.typedQuestion || 'casual');
+                  if (this.options.fastReply && cue.opening) prepareReader(wantsWhisper(utterance || this.typedQuestion));
                   const response = cue.angle?.startsWith('Sawaal') ? { ...cue, theme } : cue;
                   responses.push({id:fc.id, name:fc.name, response});
                   continue;
@@ -839,7 +853,11 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
       fast: this.options.fastReply,
       firstAudioTimeout: original.length ? 3000 : undefined,
       whisper,
-      onStart: () => {
+      onStart: (leadMs) => {
+        if (!reminder && this.awaitingFirstAudio && this.lastUserSpeechAt > 0) {
+          this.callbacks.onLatency(Math.round(performance.now() - this.lastUserSpeechAt + leadMs));
+          this.awaitingFirstAudio = false;
+        }
         started = true;
         this.extraPlaying = true;
         this.callbacks.onState('speaking', 'SPEAKING');
