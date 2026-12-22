@@ -124,6 +124,7 @@ export class GeminiLiveEngine {
   private playCtx: AudioContext | null = null;
   private reminder?: string;
   private extraTimer?: number;
+  private readingReply = false;
   private extraPlaying = false;
   private playSources: AudioBufferSourceNode[] = [];
   private nextPlayTime = 0;
@@ -446,7 +447,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               const line = orderedReply(reply.input, reply.text, explicit);
               if (line) this.callbacks.onTranscript('ultron', line, turnId);
               if (line && (line !== reply.text || !reply.audio.length)) {
-                this.playLine(line, wantsWhisper(reply.input));
+                this.playLine(line, wantsWhisper(reply.input), reply.audio);
               } else if (reply.audio.length) {
                 for (const chunk of reply.audio) this.enqueuePcm24(chunk);
                 this.callbacks.onState('speaking', 'SPEAKING');
@@ -594,7 +595,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
       // Stop a playing reminder before the server transcript arrives.
       speechSamples = frame.speaking ? speechSamples + raw.length : 0;
-      if (speechSamples >= ctx.sampleRate * 0.096 && (this.extraTimer !== undefined)) {
+      if (!this.readingReply && speechSamples >= ctx.sampleRate * 0.096 && this.extraTimer !== undefined) {
         this.cancelReminder();
       }
       if (frame.speaking && !aiActive) {
@@ -788,6 +789,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     window.clearTimeout(this.extraTimer);
     this.extraTimer = undefined;
     this.extraPlaying = false;
+    this.readingReply = false;
     stopSpeaking();
   }
 
@@ -801,29 +803,48 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     const line = this.reminder;
     this.reminder = undefined;
     if (!line) return;
-    this.playLine(line, false);
+    this.playLine(line, false, [], true);
   }
 
-  private playLine(line: string, whisper: boolean) {
+  private playLine(line: string, whisper: boolean, original: string[] = [], reminder = false) {
     this.cancelReminder();
+    // Only a real user transcript or explicit stop cancels a reply. The raw
+    // level detector also sees fan noise and speaker echo.
+    this.readingReply = !reminder;
+    let started = false;
     const finish = () => {
       if (this.extraTimer !== timer) return;
       window.clearTimeout(timer);
       this.extraTimer = undefined;
       this.extraPlaying = false;
+      this.readingReply = false;
       this.aiSpeakingUntil = performance.now() + 220;
       if (this.reminder) queueMicrotask(() => this.playReminder());
-      if (!this.paused && this.ws) this.callbacks.onState('listening', 'LISTENING');
+      if (!this.paused && this.ws && !this.playSources.length) this.callbacks.onState('listening', 'LISTENING');
     };
-    const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, Math.max(22000, line.length * 180));
+    const recover = () => {
+      if (this.extraTimer !== timer || !this.ws || this.paused) return;
+      finish();
+      if (!started && original.length) {
+        // Reuse only Gemini's original PCM for this turn. Never replay after speech starts.
+        for (const chunk of original) this.enqueuePcm24(chunk);
+        this.callbacks.onState('speaking', 'SPEAKING');
+      } else {
+        this.callbacks.onError('Gemini online voice unavailable. Check your connection and voice model.');
+      }
+    };
+    const timer = window.setTimeout(() => { recover(); stopSpeaking(); }, Math.max(22000, line.length * 180));
     this.extraTimer = timer;
     speakOutLoud(line, {
       fast: this.options.fastReply,
+      firstAudioTimeout: original.length ? 3000 : undefined,
       whisper,
       onStart: () => {
+        started = true;
         this.extraPlaying = true;
         this.callbacks.onState('speaking', 'SPEAKING');
       },
+      onError: recover,
       onEnd: finish,
     });
   }

@@ -63,6 +63,7 @@ test('missing key and connection error never use Windows speech',()=>{
   configureVoice('mock','gemini-live-1');
   speakOutLoud('hi',options);
   sockets.at(-1).onerror();
+  sockets.at(-1).onerror();
   stopSpeaking();
   assert.deepEqual([errors,ends],[2,2]);
 });
@@ -131,6 +132,10 @@ test('sustained quiet speech cancels a playing reminder before cloud transcripti
   feed(.001);
   assert.equal(engine.extraTimer,undefined);
   assert.equal(engine.ws.sent.length,8);
+  engine.playLine('online reply',false,['AAA=']);
+  for(let i=0;i<12;i++) feed(.001);
+  assert.ok(engine.extraTimer);
+  engine.cancelReminder();
 });
 
 test('Fast mode streams before completion without a second voice, checked mode waits',async()=>{
@@ -192,4 +197,36 @@ test('interruption discards speculative setup and an unavailable reader can reco
   fresh.receive({setupComplete:{}});
   assert.equal(fresh.sent.length,2);
   stopSpeaking();
+});
+
+test('failed correction plays the buffered online audio once and cancellation stays silent',()=>{
+  configureVoice('mock','gemini-live-1');
+  const engine=new GeminiLiveEngine({onState(){},onAudioLevel(){},onError:assert.fail});
+  engine.ws={};
+  engine.playCtx=new AudioContext();
+  const before=sources.length;
+  engine.playLine('first',false,['AAA=']);
+  sockets.at(-1).onerror();
+  assert.equal(sources.length,before+1);
+  assert.equal(engine.extraTimer,undefined);
+  engine.playLine('second',false,['AAA=']);
+  engine.cancelReminder();
+  sockets.at(-1).onerror();
+  assert.equal(sources.length,before+1);
+});
+test('no replay after the online reader has already started',()=>{
+  configureVoice('mock','gemini-live-1');
+  let errors=0;
+  const engine=new GeminiLiveEngine({onState(){},onAudioLevel(){},onError(){errors++}});
+  engine.ws={};
+  engine.playCtx=new AudioContext();
+  const before=sources.length;
+  engine.playLine('test',false,['AAA=']);
+  const socket=sockets.at(-1);
+  socket.onopen();
+  socket.receive({setupComplete:{}});
+  socket.receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm',data:'AAA='}}]}}});
+  socket.onerror();
+  assert.equal(sources.length,before+1);
+  assert.equal(errors,1);
 });

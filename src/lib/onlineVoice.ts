@@ -81,6 +81,7 @@ export function stopSpeaking() { cancel?.(); }
 
 // Audio-only reader: no microphone, screen capture, PC tools or action dispatch.
 export function speakOutLoud(text: string, options: {
+  firstAudioTimeout?: number; retried?: boolean;
   fast?: boolean; whisper?: boolean; enabled?: boolean; onStart?: () => void; onEnd?: () => void; onError?: () => void;
 } = {}) {
   const {apiKey, model} = credentials;
@@ -101,13 +102,18 @@ export function speakOutLoud(text: string, options: {
     cancel = undefined;
     ws?.close();
     void ctx?.close().catch(() => {});
+    if (failed && !started && !options.firstAudioTimeout && !options.retried) {
+      speakOutLoud(text, { ...options, retried:true });
+      return;
+    }
     if (failed) options.onError?.();
     options.onEnd?.();
   };
   cancel = () => finish();
+  const deadline = performance.now() + (options.firstAudioTimeout ?? 18000);
   const watchdog = () => {
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => finish(true), 18000);
+    timer = window.setTimeout(() => finish(true), started ? 18000 : Math.max(1, deadline - performance.now()));
   };
   try {
     const audio = ctx = new AudioContext({latencyHint: options.fast ? 'interactive' : 'playback'});
@@ -147,7 +153,7 @@ export function speakOutLoud(text: string, options: {
           pending++;
           src.start(next);
           next += buf.duration;
-          if (!started) { started = true; options.onStart?.(); }
+          if (!started) { started = true; watchdog(); options.onStart?.(); }
         }
         if (content?.turnComplete) {
           complete = true;
