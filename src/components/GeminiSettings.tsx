@@ -214,7 +214,7 @@ export const GeminiSettingsView: React.FC<GeminiSettingsViewProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div><p className="text-sm text-white">Fast replies</p>
               <p className="text-xs text-slate-300">Shorter pause before replying. Turn off for longer pauses. Applies next call.</p></div>
-            <ToggleSwitch label="Fast replies (pause 0.95s on / 1.5s off)" checked={settings.fastReply} onChange={fastReply => onUpdateSettings({fastReply})} />
+            <ToggleSwitch label="Fast replies (pause 0.25s on / 1.5s off)" checked={settings.fastReply} onChange={fastReply => onUpdateSettings({fastReply})} />
           </div>
         </div>
 

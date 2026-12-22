@@ -34,7 +34,7 @@ export function detection(fast: boolean) {
     startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
     endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
     prefixPaddingMs: 350,
-    silenceDurationMs: fast ? 950 : 1500,
+    silenceDurationMs: fast ? 250 : 1500,
   };
 }
 

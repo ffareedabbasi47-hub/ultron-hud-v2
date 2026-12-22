@@ -182,12 +182,20 @@ function protectedReply(input: string, answer: string) {
 
 const callout = /(?<![\p{L}\p{M}\p{N}_])(?:(?:abe|are|oye|arre|sun be|अबे|ओये) +)?(?:ga+ndu|bhosd(?:k|ike)|jhaa?ntu|jhaatu|gandmare|l[ao]ude|saale|chutiye|bakchod|kamine|dalle|hara+mi|nalle|nikamme|fuddu|baklol|gadhe|dhakkan|गांडू|गाँडू|भोसड़ीके|भोसडीके|भोसडिके|झाटू|झांटू|गांडमारे|लौड़े|साले|चूतिये|चूतिए|बकचोद|कमीने|दल्ले|हरामी)(?![\p{L}\p{M}\p{N}_])/giu;
 
+function advanceAddress() {
+  cursor = (cursor + 1) % words.length;
+  try { localStorage.setItem(cursorKey, String(cursor)); } catch { /* memory only */ }
+}
+
+export function finishStream(input: string, text: string, explicit: boolean) {
+  if (orderedMode() && (explicit || !protectedReply(input, text))) advanceAddress();
+}
+
 export function orderedReply(input: string, answer: string, explicit = false) {
   if (!orderedMode() || !answer.trim()) return answer;
   if (!explicit && protectedReply(input, answer)) return answer;
   const word = address();
-  cursor = (cursor + 1) % words.length;
-  try { localStorage.setItem(cursorKey, String(cursor)); } catch { /* memory only */ }
+  advanceAddress();
   const hits = Array.from(answer.matchAll(callout));
   if (hits.length === 1 && hits[0][0].toLowerCase() === word.toLowerCase()) return answer;
   const body = answer.replace(callout, '').replace(/^[ ,.!?।]+/, '').replace(/ +([,.!?।])/g, '$1').replace(/,\s*,/g, ',').replace(/ {2,}/g,' ').trim();

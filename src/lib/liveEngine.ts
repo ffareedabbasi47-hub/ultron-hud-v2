@@ -2,7 +2,7 @@ import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
-import { orderedMode, orderedReply, LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { finishStream, orderedMode, orderedReply, LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -329,7 +329,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     let turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
     const cues = new LiveCue();
     let utterance = '';
-    let pending: {input:string; text:string; audio:string[]} | undefined;
+    let pending: {input:string; text:string; audio:string[]; streaming:boolean; played:boolean} | undefined;
     let explicitRoast = false;
     let usedTool = false;
     ws.onmessage = async (event) => {
@@ -368,7 +368,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
           }
           const action = voiceCommand(utterance);
           if (!sc.interrupted && orderedMode() && (sc.outputTranscription?.text || sc.modelTurn?.parts?.some((p: any) => p.inlineData?.data))) {
-            pending ??= {input:'', text:'', audio:[]};
+            pending ??= {input:'', text:'', audio:[], streaming:this.options.fastReply, played:false};
           }
           if (pending) pending.input = utterance || this.typedQuestion || pending.input;
           if (action === 'sleep' && (sc.inputTranscription?.finished || sc.turnComplete || sc.modelTurn)) {
@@ -405,14 +405,15 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               this.lastAiTranscriptNorm = norm;
               this.lastAiTranscriptAt = nowMs;
               if (pending) pending.text += rawTxt;
-              else this.callbacks.onTranscript('ultron', rawTxt, turnId);
+              if (!pending || pending.streaming) this.callbacks.onTranscript('ultron', rawTxt, turnId);
             }
           }
           const parts: Array<Record<string, unknown>> = sc.modelTurn?.parts || [];
           for (const part of parts) {
             const inline = part.inlineData as { mimeType?: string; data?: string } | undefined;
             if (inline?.data && inline.mimeType?.startsWith('audio/pcm')) {
-              if (pending) { pending.audio.push(inline.data); continue; }
+              if (pending && !pending.streaming) { pending.audio.push(inline.data); continue; }
+              if (pending) pending.played = true;
               this.enqueuePcm24(inline.data);
               this.callbacks.onState('speaking', 'SPEAKING');
             }
@@ -422,7 +423,11 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             pending = undefined;
             const explicit = explicitRoast;
             explicitRoast = false;
-            if (reply && !this.paused && !sc.interrupted) {
+            if (reply?.streaming && !this.paused && !sc.interrupted) {
+              // The original voice is already audible. Never replay a corrected copy.
+              if (reply.played) finishStream(reply.input, reply.text, explicit);
+              else if (reply.text) this.playLine(orderedReply(reply.input, reply.text, explicit), wantsWhisper(reply.input));
+            } else if (reply && !this.paused && !sc.interrupted) {
               const line = orderedReply(reply.input, reply.text, explicit);
               if (line) this.callbacks.onTranscript('ultron', line, turnId);
               if (line && (line !== reply.text || !reply.audio.length)) {
@@ -736,7 +741,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     src.buffer = audioBuf;
     src.connect(this.playCtx.destination);
 
-    const lead = this.options.fastReply ? 0.105 : 0.15;
+    const lead = this.options.fastReply ? 0.035 : 0.15;
     const startAt = isFreshStart ? now + lead : this.nextPlayTime;
     src.start(startAt);
     if (this.awaitingFirstAudio && this.lastUserSpeechAt > 0) {
