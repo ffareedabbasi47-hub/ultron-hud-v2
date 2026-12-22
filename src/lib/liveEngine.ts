@@ -293,7 +293,7 @@ In Gaalibaaz or gaali mode, use requested_roast style casual before speaking in 
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
-1. Natural Gen-Z desi **Hinglish**, live dost ki tarah baat kar. Gaalibaaz mode mein casual sawaal par 2-4 sentences, action par result ke andar hi halka taana. Explanation maange toh dhang se samjha. "Ho gaya" pe mat ruk.
+1. Natural Gen-Z desi **Hinglish**, live dost ki tarah baat kar. Gaalibaaz mode mein casual sawaal par 2-4 sentences, action par result ke andar hi opening aur usi ka taana. Explanation maange toh dhang se samjha. "Ho gaya" pe mat ruk.
 Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har naye turn mein naya observation pakad.
 2. **CLOSING, VIDEO, HOME & SLEEP (EXACT TOOLS!):**
    - "Soja / so ja / band ho ja / sleep / good night / bye" -> **\`sleep_ultron()\`** .
@@ -354,6 +354,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             this.clearAudioQueue();
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
             turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
+            this.typedQuestion = '';
             utterance = '';
             usedTool = false;
           }
@@ -367,6 +368,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             return;
           }
           if (sc.turnComplete) {
+            this.typedQuestion = '';
             if (utterance) this.callbacks.onUtterance?.(utterance);
             const fallback = !usedTool && !this.paused && action && action !== 'sleep' && window.ultronNative?.pcExec;
             utterance = '';
@@ -454,7 +456,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               const args = fc.args || {};
               if (fc.name === 'requested_roast') {
                 if (args.style === 'casual') {
-                  const response = cues.take(turnId, utterance || 'casual');
+                  const { theme, ...cue } = cues.take(turnId, utterance.trim() || this.typedQuestion || 'casual');
+                  const response = cue.angle?.startsWith('Sawaal') ? { ...cue, theme } : cue;
                   responses.push({id:fc.id, name:fc.name, response});
                   continue;
                 }
@@ -603,6 +606,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     }, 1000);
   }
 
+  private typedQuestion = '';
+
   sendText(text: string): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     const clean = text.trim();
@@ -610,6 +615,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     this.lastUserSpeechAt = performance.now();
     this.awaitingFirstAudio = true;
     this.clearAudioQueue();
+    this.typedQuestion = clean;
     this.ws.send(
       JSON.stringify({
         realtimeInput: { text: clean },

@@ -105,14 +105,14 @@ test('deck resumes across restarts and stores only indices', () => {
 });
 test('chat rotations prioritize four families and preserve drafts',()=>{
   setTone('gaali');
-  const lines = Array.from({length:66},()=>styleReply('hello','Oye harami, bol!'));
+  const lines = Array.from({length:55},()=>styleReply('hello','Oye harami, bol!'));
   assert.ok(lines.every(x=>!x.includes('harami')));
   const ids = lines.map(x=>slangGroups.findIndex(group=>group.some(y=>y.split(',')[0]===x.split(/[!,]/)[0])));
   assert.ok(!ids.includes(-1));
   assert.equal(new Set(ids).size,15);
-  for (let i=0;i<ids.length;i+=6) {
-    const batch=ids.slice(i,i+6);
-    assert.equal(new Set(batch).size,6);
+  for (let i=0;i<ids.length;i+=5) {
+    const batch=ids.slice(i,i+5);
+    assert.equal(new Set(batch).size,5);
     assert.deepEqual(batch.filter(id=>[0,2,5,7].includes(id)).sort(),[0,2,5,7]);
   }
   assert.equal(styleReply('translate verbatim','Harami, bol!'),'Harami, bol!');
@@ -162,4 +162,20 @@ test('Live cycles all 150 themes and 25 crush jokes with one draw per turn',()=>
   assert.deepEqual(cues.take('draft','email draft kar'),{});
   setTone('off');
   assert.deepEqual(cues.take('end','hello'),{});
+});
+
+test('Live keeps the opening independent of the joke and rotates angles by question',()=>{
+  setTone('mixed');
+  const cues=new LiveCue();
+  const alarms=Array.from({length:3},(_,i)=>cues.take(String(i),'alarm kitne baje hai'));
+  assert.equal(new Set(alarms.map(x=>x.angle)).size,3);
+  for(const cue of alarms) {
+    assert.ok(cue.instruction.includes(cue.opening));
+    assert.match(cue.angle,/alarm|snooze|takiye/);
+  }
+  assert.match(cues.take('game','गेम kaise jeetu').angle,/match|lag|rank/);
+  assert.match(cues.take('study','exam ki taiyari').angle,/revision|syllabus|notes/);
+  setTone('gaali');
+  assert.equal(cues.take('no-jokes','alarm').angle,undefined);
+  setTone('off');
 });

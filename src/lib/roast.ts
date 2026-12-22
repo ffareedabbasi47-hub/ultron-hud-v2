@@ -30,7 +30,7 @@ function nextSlang() {
 const priority = ['0', '2', '5', '7']; // bhosdk, loude, gaandu, jhaantu
 const other = families.filter(id => !priority.includes(id));
 function casualSlang() {
-  const slot = rotate('intensity', ['strong', 'strong', 'other']);
+  const slot = rotate('intensity', ['strong', 'strong', 'strong', 'strong', 'other']);
   const id = slot === 'strong' ? rotate('priority', priority) : rotate('other', other);
   return rotate('casual-' + id, slangGroups[Number(id)]);
 }
@@ -60,7 +60,7 @@ export function setBanterFromSpeech(text: string) {
 
 export function dostStyle() {
   const style = tone === 'mixed'
-    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual reply mein ek desi gaali bol, hello ya haal-chaal mein bhi. User ke maangne ka wait mat kar. Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Desi gaali, task ka taana aur Gen-Z joke badal badal ke bol. Personal joke app alag se select karta hai, khud se ex ki kahani mat bana. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Asli jawab mein hi mazaak piro. Alag punchline ya doosri opening mat jod. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Short answer maange toh chhota bol.'
+    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual reply mein ek desi gaali bol, hello ya haal-chaal mein bhi. User ke maangne ka wait mat kar. Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Sawaal ke kisi khaas lafz ya detail par naya joke bana. Gaali har casual reply mein rakh, joke badalta reh. Personal joke app alag se select karta hai, khud se ex ki kahani mat bana. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Asli jawab mein hi mazaak piro. Alag punchline ya doosri opening mat jod. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Short answer maange toh chhota bol.'
     : tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
     : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Ek hi gaali baar baar mat bol. Har casual turn mein ek gaali bol.';
@@ -83,23 +83,41 @@ function category(tool: string, args: Record<string, unknown>) {
 
 export function liveSlangRule() {
   if (tone !== 'mixed' && tone !== 'gaali') return '';
-  return 'Har casual reply se pehle silently requested_roast style casual ek baar bula. Fresh opening ko asli jawab mein piro. User ki abhi ki baat ki ek specific detail pakad. Theme ko verbatim mat padh, unrelated ho toh chhod. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
+  return 'Har casual jawab mein ek seedhi dosti wali gaali zaroor bol. Joke optional hai, gaali usse independent hai. Har casual reply se pehle silently requested_roast style casual ek baar bula. Opening ke exact words ek baar asli jawab mein bol. User ki abhi ki baat ki ek specific detail pakad. Joke ka subject user ka sawaal hai. Theme se sirf andaaz le, uska topic ya line copy mat kar. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
+}
+
+const topics: [RegExp, string[]][] = [
+  [/alarm|snooze|utha dena|neend|अलार्म|नींद|जगा/, ['snooze ki aadat','alarm aur uthne ke time ka farq','takiye se negotiation']],
+  [/exam|revision|padhai|padhne|homework|syllabus|पढ़ाई|परीक्षा/, ['last minute revision','syllabus aur bache hue time ka farq','notes ka pahaad']],
+  [/game|gaming|match|rank|गेम|मैच/, ['match ka score','rank ka pressure','lag ka bahana']],
+  [/youtube|video|reel|वीडियो|रील/, ['ek aur video ka loop','watch history','autoplay']],
+  [/laptop|battery|charger|लैपटॉप|बैटरी/, ['battery aur energy','charger ki talaash','khule tabs']],
+  [/weather|mausam|baarish|मौसम|बारिश/, ['forecast aur bahar ka plan','chhatri ki timing','khidki se live update']],
+  [/code|coding|debug|bug|कोड|बग/, ['bug ka hide and seek','missing bracket','debugging ka waqt']],
+];
+function jokeAngle(input: string) {
+  const index = topics.findIndex(([pattern]) => pattern.test(input.toLowerCase()));
+  return index < 0 ? 'Sawaal mein jo specific cheez ya action hai usi par wordplay kar' :
+    rotate('angle-' + index, topics[index][1]);
 }
 
 // One draw per conversational turn, even if the model retries with a new call ID.
 export class LiveCue {
   private lastTurn = '';
-  private cue: { opening?: string; theme?: string; crushTheme?: string } = {};
+  private cue: { instruction?: string; angle?: string; opening?: string; theme?: string; crushTheme?: string } = {};
   take(turn: string, input: string) {
     if ((tone !== 'mixed' && tone !== 'gaali') || exclude.test(input) || /short answer|one word|sirf|सिर्फ/i.test(input)) return {};
     if (this.lastTurn === turn) return this.cue;
     this.lastTurn = turn;
     const opening = address();
-    if (tone === 'gaali') return this.cue = { opening };
-    if (streak.step(input)) return this.cue = { opening, crushTheme: rotate('crush', crushJokes) };
+    const instruction = 'Jawab mein "' + opening + '" ek baar jaisa hai waisa bol. ';
+    if (tone === 'gaali') return this.cue = { opening, instruction: instruction + 'Joke mat jod.' };
+    const base = { opening, angle: jokeAngle(input), instruction: instruction +
+      'Sahi jawab dete hue isi sawaal ki detail pe ek naya taana bana. Angle tabhi use kar jab fit ho. Koi fact invent mat kar.' };
+    if (streak.step(input)) return this.cue = { ...base, crushTheme: rotate('crush', crushJokes) };
     const line = nextSlang();
     const theme = line.slice(line.indexOf(',') + 1).trim();
-    return this.cue = { opening, theme };
+    return this.cue = { ...base, theme };
   }
 }
 
