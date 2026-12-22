@@ -28,10 +28,17 @@ function nextSlang() {
 // HUD notices must not advance the spoken rotation. Explicit requests still
 // draw from the full 150-line bank.
 const words = ['gaandu', 'bhosdk', 'jhaatu', 'gandmare', 'loude', 'saale', 'chutiye', 'bakchod', 'kamine', 'dalle'];
+const cursorKey = 'ultron.orderedTen.v1';
+let cursor = 0;
+try {
+  const saved = Number(localStorage.getItem(cursorKey));
+  if (Number.isInteger(saved) && saved >= 0 && saved < words.length) cursor = saved;
+} catch { /* memory only */ }
+
+// Tools and retries preview the word. Only the final reply consumes it.
 function address(channel = 'reply') {
-  const word = rotate(channel + '-ten', words);
-  const lead = rotate(channel + '-lead-' + word, ['Abe', 'Oye', 'Are', 'Sun be', '']);
-  return lead ? lead + ' ' + word : word[0].toUpperCase() + word.slice(1);
+  const word = channel === 'hud' ? rotate('hud-ten', words) : words[cursor];
+  return word[0].toUpperCase() + word.slice(1);
 }
 function mixedLine(key: string, channel = 'reply') {
   const line = rotate(key, bank[key]);
@@ -166,15 +173,30 @@ export function casualLine(input: string, answer: string) {
   return address() + ',';
 }
 
+export function orderedMode() { return tone === 'mixed' || tone === 'gaali'; }
+
+function protectedReply(input: string, answer: string) {
+  const ordinary = (text: string) => text.replace(/\b(?:gaali|gaalibaaz|roast)\b|गाली/gi, '');
+  return exclude.test(ordinary(input)) || exclude.test(ordinary(answer)) || /(^|\s)(code|quote|copy exactly|verbatim)(\s|$)/i.test(input);
+}
+
+const callout = /(?<![\p{L}\p{M}\p{N}_])(?:(?:abe|are|oye|arre|sun be|अबे|ओये) +)?(?:ga+ndu|bhosd(?:k|ike)|jhaa?ntu|jhaatu|gandmare|l[ao]ude|saale|chutiye|bakchod|kamine|dalle|hara+mi|nalle|nikamme|fuddu|baklol|gadhe|dhakkan|गांडू|गाँडू|भोसड़ीके|भोसडीके|भोसडिके|झाटू|झांटू|गांडमारे|लौड़े|साले|चूतिये|चूतिए|बकचोद|कमीने|दल्ले|हरामी)(?![\p{L}\p{M}\p{N}_])/giu;
+
+export function orderedReply(input: string, answer: string, explicit = false) {
+  if (!orderedMode() || !answer.trim()) return answer;
+  if (!explicit && protectedReply(input, answer)) return answer;
+  const word = address();
+  cursor = (cursor + 1) % words.length;
+  try { localStorage.setItem(cursorKey, String(cursor)); } catch { /* memory only */ }
+  const hits = Array.from(answer.matchAll(callout));
+  if (hits.length === 1 && hits[0][0].toLowerCase() === word.toLowerCase()) return answer;
+  const body = answer.replace(callout, '').replace(/^[ ,.!?।]+/, '').replace(/ +([,.!?।])/g, '$1').replace(/,\s*,/g, ',').replace(/ {2,}/g,' ').trim();
+  return body ? word + ', ' + body : word + '!';
+}
+
 export function styleReply(input: string, answer: string) {
-  if ((tone === 'mixed' || tone === 'gaali') && !exclude.test(input) && !exclude.test(answer) && answer.length <= 420) {
-    answer = answer.replace(/^(?:(?:abe|oye|are|arre|अबे|ओये) +)?(?:hara+mi|हरामी)(?=[ ,!.।]|$)/i, () => address());
-  }
+  if (!orderedMode() || !answer.trim() || protectedReply(input, answer)) return answer;
   const personal = personalComeback(input, answer);
-  if (personal) return [casualLine(input, answer), answer.trim(), personal].filter(Boolean).join(' ');
-  const line = casualLine(input, answer);
-  if (!line) return answer;
-  const clean = answer.replace(/^(?:hello|hey|hi|namaste|sure|of course|certainly|bilkul|ji|नमस्ते|जी)(?:[ ,!.।]+|$)/i, '').trim();
-  if (/^(hi\b|hello|hey|हेलो|हाय)/i.test(input) && /help you|madad|सहायता|मदद/i.test(clean)) return line + ' bol, kya scene hai?';
-  return clean ? line + ' ' + clean : line.slice(0,-1) + '!';
+  if (/^(hi\b|hello|hey|हेलो|हाय)/i.test(input) && /help you|madad|सहायता|मदद/i.test(answer)) answer = 'bol, kya scene hai?';
+  return orderedReply(input, personal ? answer.trim() + ' ' + personal : answer);
 }

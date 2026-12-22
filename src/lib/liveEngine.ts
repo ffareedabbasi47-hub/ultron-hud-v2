@@ -1,8 +1,8 @@
 import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
-import { speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
-import { LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
+import { orderedMode, orderedReply, LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -329,6 +329,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     let turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
     const cues = new LiveCue();
     let utterance = '';
+    let pending: {input:string; text:string; audio:string[]} | undefined;
+    let explicitRoast = false;
     let usedTool = false;
     ws.onmessage = async (event) => {
       try {
@@ -351,6 +353,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
         const sc = msg.serverContent;
         if (sc) {
           if (sc.interrupted) {
+            pending = undefined;
+            explicitRoast = false;
             this.clearAudioQueue();
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
             turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
@@ -363,6 +367,10 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             utterance += String(sc.inputTranscription.text);
           }
           const action = voiceCommand(utterance);
+          if (!sc.interrupted && orderedMode() && (sc.outputTranscription?.text || sc.modelTurn?.parts?.some((p: any) => p.inlineData?.data))) {
+            pending ??= {input:'', text:'', audio:[]};
+          }
+          if (pending) pending.input = utterance || this.typedQuestion || pending.input;
           if (action === 'sleep' && (sc.inputTranscription?.finished || sc.turnComplete || sc.modelTurn)) {
             this.callbacks.onSleepRequested?.();
             return;
@@ -396,20 +404,36 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             if (!(norm.length >= 12 && norm === this.lastAiTranscriptNorm && nowMs - this.lastAiTranscriptAt < 6000)) {
               this.lastAiTranscriptNorm = norm;
               this.lastAiTranscriptAt = nowMs;
-              this.callbacks.onTranscript('ultron', rawTxt, turnId);
+              if (pending) pending.text += rawTxt;
+              else this.callbacks.onTranscript('ultron', rawTxt, turnId);
             }
           }
           const parts: Array<Record<string, unknown>> = sc.modelTurn?.parts || [];
           for (const part of parts) {
             const inline = part.inlineData as { mimeType?: string; data?: string } | undefined;
             if (inline?.data && inline.mimeType?.startsWith('audio/pcm')) {
+              if (pending) { pending.audio.push(inline.data); continue; }
               this.enqueuePcm24(inline.data);
               this.callbacks.onState('speaking', 'SPEAKING');
             }
           }
           if (sc.turnComplete) {
+            const reply = pending;
+            pending = undefined;
+            const explicit = explicitRoast;
+            explicitRoast = false;
+            if (reply && !this.paused && !sc.interrupted) {
+              const line = orderedReply(reply.input, reply.text, explicit);
+              if (line) this.callbacks.onTranscript('ultron', line, turnId);
+              if (line && (line !== reply.text || !reply.audio.length)) {
+                this.playLine(line, wantsWhisper(reply.input));
+              } else if (reply.audio.length) {
+                for (const chunk of reply.audio) this.enqueuePcm24(chunk);
+                this.callbacks.onState('speaking', 'SPEAKING');
+              }
+            }
             turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
-            if (!this.paused) {
+            if (!this.paused && !this.playSources.length && this.extraTimer === undefined) {
               this.callbacks.onState('listening', 'LISTENING');
               this.playReminder();
             }
@@ -461,6 +485,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
                   responses.push({id:fc.id, name:fc.name, response});
                   continue;
                 }
+                explicitRoast = true;
                 const joke = requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
                 responses.push({ id: fc.id, name: fc.name, response: { joke: joke ?? 'Roast off hai.' } });
                 continue;
@@ -730,6 +755,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
       this.playSources = this.playSources.filter((s) => s !== src);
       if (this.playSources.length === 0) {
         this.callbacks.onAudioLevel(0, 'ai');
+        if (this.ws && !this.paused && !this.extraPlaying) this.callbacks.onState('listening', 'LISTENING');
         this.playReminder();
       }
     };
@@ -754,6 +780,11 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     const line = this.reminder;
     this.reminder = undefined;
     if (!line) return;
+    this.playLine(line, false);
+  }
+
+  private playLine(line: string, whisper: boolean) {
+    this.cancelReminder();
     const finish = () => {
       if (this.extraTimer !== timer) return;
       window.clearTimeout(timer);
@@ -766,7 +797,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, Math.max(22000, line.length * 180));
     this.extraTimer = timer;
     speakOutLoud(line, {
-      whisper: false,
+      whisper,
       onStart: () => {
         this.extraPlaying = true;
         this.callbacks.onState('speaking', 'SPEAKING');

@@ -1,4 +1,4 @@
-import { styleReply, liveSlangRule, setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
+import { orderedReply, styleReply, liveSlangRule, setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type {
@@ -599,8 +599,9 @@ export default function App() {
       if (busy) return;
       setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: prompt, timestamp: nowStamp(), mode }]);
 
-      const joke = requestedRoast(prompt);
-      if (joke) {
+      const rawJoke = requestedRoast(prompt);
+      if (rawJoke) {
+        const joke = orderedReply(prompt, rawJoke, true);
         setMessages(prev => [...prev, { id: 'j-' + Date.now(), role: 'ultron', text: joke, timestamp: nowStamp(), mode }]);
         speak(joke);
         return;
@@ -610,7 +611,7 @@ export default function App() {
         const target = prompt.replace(/^open\s+/i, '').trim();
         triggerAutoSkydive(`OPENING ${target.toUpperCase()}`);
         const r = await window.ultronNative.pcExec('open_app', { target });
-        const reply = r.ok ? styleReply(prompt, `${target} khol diya.`) : `${target} nahi khul paya.`;
+        const reply = styleReply(prompt, r.ok ? `${target} khol diya.` : `${target} nahi khul paya.`);
         setMessages((prev) => [...prev, { id: `o-${Date.now()}`, role: 'ultron', text: reply, timestamp: nowStamp(), mode }]);
         speak(reply);
         return;

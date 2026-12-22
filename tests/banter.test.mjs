@@ -109,7 +109,7 @@ test('ten spoken words rotate across Live and chat independently of HUD notices'
   const expected = 'gaandu bhosdk jhaatu gandmare loude saale chutiye bakchod kamine dalle'.split(' ').sort();
   const lines = Array.from({length:100},(_,i)=>{
     taskTaunt('open_app',{},900000+i*6000);
-    const line = i%2 ? styleReply('hello','Oye harami, bol!') : cues.take(String(i),'hello').opening;
+    const line = i%2 ? styleReply('hello','Oye harami, bol!') : orderedReply('hello',cues.take(String(i),'hello').opening + ', bol!');
     return line.split(',')[0].toLowerCase().split(' ').at(-1);
   });
   for(let i=0;i<=90;i++) assert.deepEqual(lines.slice(i,i+10).sort(),expected);
@@ -136,7 +136,7 @@ test('mixed chat retains personal jokes',()=>{
   assert.equal(styleReply('haha','ok'),'ok');
 });
 
-import {LiveCue,liveSlangRule} from '../src/lib/roast.ts';
+import {LiveCue,liveSlangRule,orderedReply} from '../src/lib/roast.ts';
 test('Live cycles all 150 themes and 25 crush jokes with one draw per turn',()=>{
   setTone('off'); setTone('mixed');
   assert.match(liveSlangRule(),/casual/);
