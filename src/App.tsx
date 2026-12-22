@@ -1,4 +1,4 @@
-import { orderedReply, styleReply, liveSlangRule, setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
+import { orderedReply, styleReply, setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type {
@@ -859,7 +859,7 @@ export default function App() {
                     const live = liveEngineRef.current;
                     if (live?.isActive) {
                       const mode = {mixed:'Gaalibaaz on', gaali:'Gaali on', roast:'Roast on', off:'Gaalibaaz off'}[partial.banterTone];
-                      live.sendText([mode, liveSlangRule()].filter(Boolean).join('. '));
+                      live.sendText([mode, live.currentLiveStyle()].filter(Boolean).join('. '));
                     }
                   }
                   setSettings(s => ({ ...s, ...partial }));

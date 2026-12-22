@@ -289,8 +289,8 @@ export class GeminiLiveEngine {
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Chhoti pause, hesitation ya adhuri baat pe mat bol. Pehle poora sawaal sun, phir jawab ya tool call kar. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
 ${dostStyle()}
-${liveSlangRule()}
-In Gaalibaaz or gaali mode, use requested_roast style casual before speaking in casual chat. Never speak while waiting. For tasks wait for the result and use its opening once. Give one continuous answer, no preamble or separate punchline.
+${liveSlangRule(this.options.fastReply)}
+Never speak while waiting. For tasks wait for the result and use its opening once. Give one continuous answer, no preamble or separate punchline.
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
@@ -317,7 +317,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
               name: 'requested_roast',
-              description: 'Use casual for every ordinary Gaalibaaz chat turn. Other styles only on explicit request. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
+              description: (this.options.fastReply ? 'Use casual only for the scheduled fictional crush joke every 3-4 casual turns in mixed mode. Skip this tool for ordinary chat.' : 'Use casual for every ordinary Gaalibaaz chat turn.') + ' Other styles only on explicit request. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
               parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali', 'casual'] } }, required: ['style'] },
             }] }] } : {}),
             inputAudioTranscription: {},
@@ -515,7 +515,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               const args = fc.args || {};
               if (fc.name === 'requested_roast') {
                 if (args.style === 'casual') {
-                  const { theme, ...cue } = cues.take(turnId, utterance.trim() || this.typedQuestion || 'casual');
+                  const { theme, ...cue } = cues.take(turnId, utterance.trim() || this.typedQuestion || 'casual', this.options.fastReply);
                   if (this.options.fastReply && cue.opening) prepareReader(wantsWhisper(utterance || this.typedQuestion));
                   const response = cue.angle?.startsWith('Sawaal') ? { ...cue, theme } : cue;
                   responses.push({id:fc.id, name:fc.name, response});
@@ -668,6 +668,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
   }
 
   private typedQuestion = '';
+
+  currentLiveStyle() { return liveSlangRule(this.options.fastReply); }
 
   sendText(text: string): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;

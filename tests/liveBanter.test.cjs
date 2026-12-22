@@ -262,3 +262,33 @@ test('Fast replies validate once as soon as both final signals arrive, in either
     engine.disconnect();
   }
 });
+
+test('ordinary Fast chat starts in one Live session and keeps the next word across reconnects',async()=>{
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>({getTracks:()=>[]})}});
+  window.ultronNative={pcExec:()=>assert.fail('unexpected PC action')};
+  WebSocket.OPEN=1;
+  const words='gaandu bhosdk jhaatu gandmare loude saale chutiye bakchod kamine dalle'.split(' ');
+  let previous;
+  for(let n=0;n<2;n++){
+    const engine=new GeminiLiveEngine({onState(){},onAudioLevel(){},onTranscript(){},onError:assert.fail});
+    await engine.connect({apiKey:'mock',model:'mock',mode:'act',streamScreen:false,fastReply:true});
+    const ws=engine.ws;
+    ws.readyState=1;
+    await ws.onopen();
+    const setup=ws.sent[0].setup;
+    const prompt=setup.systemInstruction.parts[0].text;
+    assert.match(prompt,/bina tool ke/);
+    assert.doesNotMatch(prompt,/casual ek baar bula/);
+    const first=prompt.match(/agla lafz ho: (\w+)/)[1];
+    if(previous) assert.equal(first,words[(words.indexOf(previous)+1)%10]);
+    previous=first;
+    const before=sources.length, connections=sockets.length;
+    ws.receive({serverContent:{inputTranscription:{text:'hello'}}});
+    ws.receive({serverContent:{outputTranscription:{text:first+', bol!'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm',data:'AAA='}}]}}});
+    assert.equal(sources.length,before+1);
+    assert.equal(sockets.length,connections);
+    assert.equal(ws.sent.length,1);
+    ws.receive({serverContent:{turnComplete:true}});
+    engine.disconnect();
+  }
+});

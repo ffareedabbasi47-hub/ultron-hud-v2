@@ -70,7 +70,7 @@ export function dostStyle() {
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
     : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Ek hi gaali baar baar mat bol. Har casual turn mein ek gaali bol.';
   return `Fardeen ka desi Gen-Z dost ban. ${style}
-Gaali on se seedhi gaali, roast on se purane taane, mazaak band ya gaali band se dono off. User ki latest choice maan. Gaalibaaz on matlab mix, Gaalibaaz off matlab seedhi baat. Serious kaam mein bhi casual reh. Emergency ya personal distress mein bina gaali ke madad kar. Pehle tool chala, phir asli result bata. Sleep pe bina bole turant tool chala.
+Gaali on se seedhi gaali, roast on se purane taane, mazaak band ya gaali band se dono off. User ki latest choice maan. Gaalibaaz on matlab mix, Gaalibaaz off matlab seedhi baat. Serious kaam mein bhi casual reh. Emergency ya personal distress mein bina gaali ke madad kar. PC action ke liye pehle tool chala, phir asli result bata. Sleep pe bina bole turant tool chala.
 Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jod. Act mode mein seedha kaam kar. Guide mode mein seedhe steps de. Jo pehle bata chuka hai use dobara mat pooch. Purani chat sirf context hai, purane actions mat dohra. Agar zaroori detail sach mein missing hai toh ek hi chhote sawaal mein pooch. Bina clear permission message send, delete ya overwrite mat kar. Gaalibaaz mode ke bahar crush joke sirf maangne pe. Asli relationship ya rejection assume mat kar. Kisi aur ke message, documents, ya code mein ye style mat daal. `;
 }
 
@@ -86,8 +86,17 @@ function category(tool: string, args: Record<string, unknown>) {
   return tool === 'windows_setting' ? 'windows_setting' : 'general';
 }
 
-export function liveSlangRule() {
+export function liveSlangRule(fast = false) {
   if (tone !== 'mixed' && tone !== 'gaali') return '';
+  if (fast) {
+    const order = [...words.slice(cursor), ...words.slice(0, cursor)].join(' → ');
+    const personal = tone === 'mixed'
+      ? 'Sawaal ki specific detail se ek naya taana bana. Har teesre ya chauthe casual jawab par hi requested_roast style casual bula aur uska crushTheme isi baat mein piro. Supplied opening se sequence sync kar.'
+      : 'Koi joke nahi.';
+    return 'Ordinary casual chat mein bina tool ke seedha bol. Har jawab ka pehla lafz is cycle ka agla lafz ho: ' + order +
+      '. Ek baar mein ek hi lafz, list mat padh. Task result ki opening bhi cycle mein count kar. ' + personal +
+      ' Emergency, distress, drafts, exact output aur sleep ko skip kar. Mode off par ye rule band.';
+  }
   return 'Har casual jawab mein ek seedhi dosti wali gaali zaroor bol. Joke optional hai, gaali usse independent hai. Har casual reply se pehle silently requested_roast style casual ek baar bula. Jawab ka pehla lafz supplied opening ho. Usi jawab mein doosri gaali mat jod. User ki abhi ki baat ki ek specific detail pakad. Joke ka subject user ka sawaal hai. Theme se sirf andaaz le, uska topic ya line copy mat kar. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
 }
 
@@ -110,7 +119,7 @@ function jokeAngle(input: string) {
 export class LiveCue {
   private lastTurn = '';
   private cue: { instruction?: string; angle?: string; opening?: string; theme?: string; crushTheme?: string } = {};
-  take(turn: string, input: string) {
+  take(turn: string, input: string, scheduled = false) {
     if ((tone !== 'mixed' && tone !== 'gaali') || exclude.test(input) || /short answer|one word|sirf|सिर्फ/i.test(input)) return {};
     if (this.lastTurn === turn) return this.cue;
     this.lastTurn = turn;
@@ -119,7 +128,7 @@ export class LiveCue {
     if (tone === 'gaali') return this.cue = { opening, instruction: instruction + 'Joke mat jod.' };
     const base = { opening, angle: jokeAngle(input), instruction: instruction +
       'Sahi jawab dete hue isi sawaal ki detail pe ek naya taana bana. Angle tabhi use kar jab fit ho. Koi fact invent mat kar.' };
-    if (streak.step(input)) return this.cue = { ...base, crushTheme: rotate('crush', crushJokes) };
+    if ((scheduled && !exclude.test(input)) || (!scheduled && streak.step(input))) return this.cue = { ...base, crushTheme: rotate('crush', crushJokes) };
     const line = nextSlang();
     const theme = line.slice(line.indexOf(',') + 1).trim();
     return this.cue = { ...base, theme };
