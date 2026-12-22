@@ -2,7 +2,7 @@ import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
-import { finishStream, orderedMode, orderedReply, LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { readyToStream, finishStream, orderedMode, orderedReply, LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -368,7 +368,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
           }
           const action = voiceCommand(utterance);
           if (!sc.interrupted && orderedMode() && (sc.outputTranscription?.text || sc.modelTurn?.parts?.some((p: any) => p.inlineData?.data))) {
-            pending ??= {input:'', text:'', audio:[], streaming:this.options.fastReply, played:false};
+            pending ??= {input:'', text:'', audio:[], streaming:false, played:false};
           }
           if (pending) pending.input = utterance || this.typedQuestion || pending.input;
           if (action === 'sleep' && (sc.inputTranscription?.finished || sc.turnComplete || sc.modelTurn)) {
@@ -405,7 +405,18 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               this.lastAiTranscriptNorm = norm;
               this.lastAiTranscriptAt = nowMs;
               if (pending) pending.text += rawTxt;
-              if (!pending || pending.streaming) this.callbacks.onTranscript('ultron', rawTxt, turnId);
+              if (!pending || pending.streaming) {
+                this.callbacks.onTranscript('ultron', rawTxt, turnId);
+              } else if (this.options.fastReply && !this.paused && readyToStream(pending.text)) {
+                pending.streaming = true;
+                this.callbacks.onTranscript('ultron', pending.text, turnId);
+                if (pending.audio.length) {
+                  for (const chunk of pending.audio) this.enqueuePcm24(chunk);
+                  pending.audio.length = 0;
+                  pending.played = true;
+                  this.callbacks.onState('speaking', 'SPEAKING');
+                }
+              }
             }
           }
           const parts: Array<Record<string, unknown>> = sc.modelTurn?.parts || [];

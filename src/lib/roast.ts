@@ -88,7 +88,7 @@ function category(tool: string, args: Record<string, unknown>) {
 
 export function liveSlangRule() {
   if (tone !== 'mixed' && tone !== 'gaali') return '';
-  return 'Har casual jawab mein ek seedhi dosti wali gaali zaroor bol. Joke optional hai, gaali usse independent hai. Har casual reply se pehle silently requested_roast style casual ek baar bula. Opening ke exact words ek baar naturally bol. Kabhi shuru mein, kabhi sentence ke beech. Har baar wahi greeting mat laga. User ki abhi ki baat ki ek specific detail pakad. Joke ka subject user ka sawaal hai. Theme se sirf andaaz le, uska topic ya line copy mat kar. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
+  return 'Har casual jawab mein ek seedhi dosti wali gaali zaroor bol. Joke optional hai, gaali usse independent hai. Har casual reply se pehle silently requested_roast style casual ek baar bula. Jawab ka pehla lafz supplied opening ho. Usi jawab mein doosri gaali mat jod. User ki abhi ki baat ki ek specific detail pakad. Joke ka subject user ka sawaal hai. Theme se sirf andaaz le, uska topic ya line copy mat kar. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
 }
 
 const topics: [RegExp, string[]][] = [
@@ -115,7 +115,7 @@ export class LiveCue {
     if (this.lastTurn === turn) return this.cue;
     this.lastTurn = turn;
     const opening = address();
-    const instruction = 'Jawab mein "' + opening + '" ek baar jaisa hai waisa bol. ';
+    const instruction = 'Jawab ke pehle lafz ke taur par "' + opening + '" ek baar jaisa hai waisa bol. ';
     if (tone === 'gaali') return this.cue = { opening, instruction: instruction + 'Joke mat jod.' };
     const base = { opening, angle: jokeAngle(input), instruction: instruction +
       'Sahi jawab dete hue isi sawaal ki detail pe ek naya taana bana. Angle tabhi use kar jab fit ho. Koi fact invent mat kar.' };
@@ -187,6 +187,25 @@ function advanceAddress() {
   try { localStorage.setItem(cursorKey, String(cursor)); } catch { /* memory only */ }
 }
 
+const spokenAliases: Record<string,string> = {
+  'गांडू':'gaandu','गाँडू':'gaandu','गांडमारे':'gandmare','भोसड़ीके':'bhosdk','भोसडीके':'bhosdk','भोसडिके':'bhosdk',
+  'झाटू':'jhaatu','झांटू':'jhaatu','लौड़े':'loude','साले':'saale','चूतिये':'chutiye','चूतिए':'chutiye',
+  'बकचोद':'bakchod','कमीने':'kamine','दल्ले':'dalle', laude:'loude', jhaantu:'jhaatu', bhosdike:'bhosdk', gandu:'gaandu',
+};
+
+function matchesAddress(text: string) {
+  const hits = Array.from(text.matchAll(callout));
+  if (hits.length !== 1) return false;
+  const word = hits[0][0].toLowerCase().replace(/^(?:abe|are|oye|arre|sun be|अबे|ओये) +/, '');
+  return (spokenAliases[word] ?? word) === words[cursor];
+}
+
+// A transcript fragment may end halfway through a word. Wait for a delimiter.
+export function readyToStream(text: string) {
+  const boundary = text.search(/[\s,.!?।:]+[^\s,.!?।:]*$/u);
+  return boundary > 0 && matchesAddress(text) && matchesAddress(text.slice(0, boundary));
+}
+
 export function finishStream(input: string, text: string, explicit: boolean) {
   if (orderedMode() && (explicit || !protectedReply(input, text))) advanceAddress();
 }
@@ -195,9 +214,9 @@ export function orderedReply(input: string, answer: string, explicit = false) {
   if (!orderedMode() || !answer.trim()) return answer;
   if (!explicit && protectedReply(input, answer)) return answer;
   const word = address();
+  const correct = matchesAddress(answer);
   advanceAddress();
-  const hits = Array.from(answer.matchAll(callout));
-  if (hits.length === 1 && hits[0][0].toLowerCase() === word.toLowerCase()) return answer;
+  if (correct) return answer;
   const body = answer.replace(callout, '').replace(/^[ ,.!?।]+/, '').replace(/ +([,.!?।])/g, '$1').replace(/,\s*,/g, ',').replace(/ {2,}/g,' ').trim();
   return body ? word + ', ' + body : word + '!';
 }

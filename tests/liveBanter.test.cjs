@@ -135,18 +135,21 @@ test('sustained quiet speech cancels a playing reminder before cloud transcripti
 
 test('Fast mode streams before completion without a second voice, checked mode waits',async()=>{
   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>({getTracks:()=>[]})}});
-  for(const fastReply of [true,false]){
+  const initial=sources.length;
+  for(const fastReply of [true,false,true]){
     const engine=new GeminiLiveEngine({onState(){},onAudioLevel(){},onTranscript(){},onError(msg){throw Error(msg)}});
     await engine.connect({apiKey:'mock',model:'mock',mode:'act',streamScreen:false,fastReply});
     const ws=engine.ws;
     const before=sources.length, sessions=sockets.length;
     const packet={modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm',data:'AAA='}}]}};
-    ws.receive({serverContent:{...packet,outputTranscription:{text:'Hello!'}}});
-    assert.equal(sources.length-before,fastReply?1:0);
-    ws.receive({serverContent:packet});
-    assert.equal(sources.length-before,fastReply?2:0);
+    const valid=fastReply && before===initial;
+    ws.receive({serverContent:{...packet,outputTranscription:{text:valid?'Gaan':'Hello!'}}});
+    assert.equal(sources.length-before,0);
+    ws.receive({serverContent:{...packet,outputTranscription:{text:valid?'du, bol!':' Bol!'}}});
+    assert.equal(sources.length-before,valid?2:0);
     ws.receive({serverContent:{turnComplete:true}});
-    assert.equal(sockets.length-sessions,fastReply?0:1);
+    assert.equal(sockets.length-sessions,valid?0:1);
+    assert.equal(sources.length-before,valid?2:0);
     engine.disconnect();
   }
 });

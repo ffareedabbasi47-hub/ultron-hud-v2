@@ -17,3 +17,14 @@ test('only completed replies consume a word in the specified order',()=>{
   setTone('off');
   assert.equal(orderedReply('hello','Hi!'),'Hi!');
 });
+
+test('Fast playback waits for the complete expected word and recognizes Hindi',async()=>{
+  const {readyToStream}=await import('../src/lib/roast.ts');
+  setTone('mixed');
+  assert.equal(readyToStream('Gaan'),false);
+  assert.equal(readyToStream('Gaandu'),false);
+  assert.equal(readyToStream('Saale, bol!'),false);
+  assert.equal(readyToStream('Gaandu, saale!'),false);
+  assert.equal(readyToStream('गांडू, बोल!'),true);
+  assert.equal(readyToStream('Gaandu, bol!'),true);
+});
