@@ -2,7 +2,7 @@ import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
-import { liveAddress, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -125,7 +125,6 @@ export class GeminiLiveEngine {
   private reminder?: string;
   private extraTimer?: number;
   private extraPlaying = false;
-  private typedInput = '';
   private playSources: AudioBufferSourceNode[] = [];
   private nextPlayTime = 0;
   private screenTimer: number | null = null;
@@ -289,7 +288,8 @@ export class GeminiLiveEngine {
 ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Chhoti pause, hesitation ya adhuri baat pe mat bol. Pehle poora sawaal sun, phir jawab ya tool call kar. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
 ${dostStyle()}
-In Gaalibaaz or gaali mode, for casual chat silently call requested_roast style address ONCE BEFORE speaking. Wait for all tools, then give a single continuous spoken reply with the supplied wording and optional crush line woven in. No preamble, second answer or separate punchline. Use the opening address once. Any supplied joke is a theme to adapt into the answer itself, never a second statement. Skip it if unrelated. Never invent a nickname or reuse a previous one. For tasks use only the result cue. Skip this for serious topics, drafts, sleep or brief replies.
+${liveSlangRule()}
+In Gaalibaaz or gaali mode, speak directly in that style without any tool for casual chat. For tasks wait for the result and use its opening once. Give one continuous answer, no preamble or separate punchline.
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
@@ -316,8 +316,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
               name: 'requested_roast',
-              description: 'Use address for casual Gaalibaaz replies. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
-              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali', 'address'] } }, required: ['style'] },
+              description: 'Only for explicit requests. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
+              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali'] } }, required: ['style'] },
             }] }] } : {}),
             inputAudioTranscription: {},
             outputAudioTranscription: {},
@@ -406,7 +406,6 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
           }
           if (sc.turnComplete) {
             turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
-            this.typedInput = '';
             if (!this.paused) {
               this.callbacks.onState('listening', 'LISTENING');
               this.playReminder();
@@ -453,7 +452,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
               const args = fc.args || {};
               if (fc.name === 'requested_roast') {
-                const joke = args.style === 'address' ? liveAddress(utterance || this.typedInput) : requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
+                const joke = requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
                 responses.push({ id: fc.id, name: fc.name, response: { joke: joke ?? 'Roast off hai.' } });
                 continue;
               }
@@ -610,7 +609,6 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
         realtimeInput: { text: clean },
       })
     );
-    this.typedInput = clean;
     this.callbacks.onTranscript('user', clean);
     return true;
   }
@@ -768,7 +766,6 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
   private clearAudioQueue() {
     this.reminder = undefined;
     this.cancelReminder();
-    this.typedInput = '';
     for (const s of this.playSources) {
       try {
         s.stop();

@@ -60,10 +60,10 @@ export function setBanterFromSpeech(text: string) {
 
 export function dostStyle() {
   const style = tone === 'mixed'
-    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual turn mein sirf app se mila fresh address use kar. Apni taraf se gaali mat chun. Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Desi gaali, task ka taana aur Gen-Z joke badal badal ke bol. Personal joke app alag se select karta hai, khud se ex ki kahani mat bana. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Asli jawab mein hi mazaak piro. Alag punchline ya doosri opening mat jod. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Short answer maange toh chhota bol.'
+    ? 'Gaalibaaz ON. Fardeen ne ye style khud chuna hai. Casual narazgi ya nakhre ko mode change mat samajh, desi yaari waali nok-jhonk jaari rakh. Har casual reply mein ek desi gaali bol, hello ya haal-chaal mein bhi. User ke maangne ka wait mat kar. Sir, aap, ji, main aapki kya madad karun jaisi lines chhod. Desi gaali, task ka taana aur Gen-Z joke badal badal ke bol. Personal joke app alag se select karta hai, khud se ex ki kahani mat bana. Tu live call pe desi roaster hai. Casual baat mein 2-4 natural sentences bol. Asli jawab mein hi mazaak piro. Alag punchline ya doosri opening mat jod. Kabhi usi call ki pichhli baat se callback kar, kuch bana mat lena. Short answer maange toh chhota bol.'
     : tone === 'off' ? 'Seedha bol. Koi gaali ya joke nahi.' : tone === 'roast'
     ? 'Kaam ke result ke saath ek naya desi taana maar.'
-    : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Ek hi gaali baar baar mat bol. Sirf app ka fresh address use kar.';
+    : 'Tu-tera mein bol. Casual reply mein seedhi dosti wali gaali laga. Joke, shayari, meme, taana ya punchline mat jod. Ek hi gaali baar baar mat bol. Har casual turn mein ek gaali bol.';
   return `Fardeen ka desi Gen-Z dost ban. ${style}
 Gaali on se seedhi gaali, roast on se purane taane, mazaak band ya gaali band se dono off. User ki latest choice maan. Gaalibaaz on matlab mix, Gaalibaaz off matlab seedhi baat. Serious kaam mein bhi casual reh. Emergency ya personal distress mein bina gaali ke madad kar. Pehle tool chala, phir asli result bata. Sleep pe bina bole turant tool chala.
 Clear request pe "karun?", "pakka?", "aur kya kaam hai?" ya koi follow-up mat jod. Act mode mein seedha kaam kar. Guide mode mein seedhe steps de. Jo pehle bata chuka hai use dobara mat pooch. Purani chat sirf context hai, purane actions mat dohra. Agar zaroori detail sach mein missing hai toh ek hi chhote sawaal mein pooch. Bina clear permission message send, delete ya overwrite mat kar. Gaalibaaz mode ke bahar crush joke sirf maangne pe. Asli relationship ya rejection assume mat kar. Kisi aur ke message, documents, ya code mein ye style mat daal. `;
@@ -81,11 +81,16 @@ function category(tool: string, args: Record<string, unknown>) {
   return tool === 'windows_setting' ? 'windows_setting' : 'general';
 }
 
-export function liveAddress(input: string) {
+export function liveSlangRule() {
   if (tone !== 'mixed' && tone !== 'gaali') return '';
-  if (exclude.test(input) || /short|brief|one word|sirf|bas jawab|chhota|छोटा|सिर्फ|चुप|बस जवाब/i.test(input)) return '';
-  const personal = tone === 'mixed' && streak.step(input) ? rotate('crush', crushJokes) : '';
-  return address() + (personal ? ', ' + personal : '');
+  const sequence = Array.from({length:18}, address);
+  const personal = tone === 'mixed'
+    ? ' Har 3-5 casual replies mein ek fictional crush taana usi baat mein piro. Themes: ' +
+      Array.from({length:5}, () => rotate('live-crush', crushJokes)).join(' | ')
+    : '';
+  return 'Har casual jawab mein ek gaali naturally bol, greeting aur chhote sawaal mein bhi. Har baar agla address use kar, order ko aloud mat padhna: ' +
+    sequence.join(' / ') + '. ' + personal +
+    ' Emergency, distress, drafts, exact output aur sleep pe gaali nahi. Mode band hote hi ye rule band.';
 }
 
 export function requestedRoast(input: string) {
@@ -111,7 +116,8 @@ export function taskTaunt(tool: string, args: Record<string, unknown>, now = Dat
 export function attachRoastCue(tool: string, args: Record<string, unknown>, result: Record<string, unknown>) {
   if (tone === 'off' || tool === 'sleep_ultron') return result;
   if (tone === 'mixed' && result.ok !== false && !result.error) {
-    return { ...result, _mandatory_reply_style: 'Result aur taana ek hi natural sentence mein bol. Alag se roast mat suna. File ya message mein mat daal. Andaaz: ' + mixedLine(category(tool, args)) };
+    const [opening, ...theme] = mixedLine(category(tool, args)).split(', ');
+    return { ...result, _mandatory_reply_style: 'Apne jawab mein "' + opening + '" ek baar zaroor bol. Result aur taana ek hi natural sentence mein bol. File ya message mein mat daal. Theme: ' + theme.join(', ') };
   }
   if (tone === 'gaali') {
     const status = result.ok === false || result.error ? 'Failure sach bata.' : 'Asli result bata.';
@@ -137,7 +143,7 @@ export function styleReply(input: string, answer: string) {
     answer = answer.replace(/^(?:(?:abe|oye|are|arre|अबे|ओये) +)?(?:hara+mi|हरामी)(?=[ ,!.।]|$)/i, address);
   }
   const personal = personalComeback(input, answer);
-  if (personal) return answer.trim() + ' ' + personal;
+  if (personal) return [casualLine(input, answer), answer.trim(), personal].filter(Boolean).join(' ');
   const line = casualLine(input, answer);
   if (!line) return answer;
   const clean = answer.replace(/^(?:hello|hey|hi|namaste|sure|of course|certainly|bilkul|ji|नमस्ते|जी)(?:[ ,!.।]+|$)/i, '').trim();

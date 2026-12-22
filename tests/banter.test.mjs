@@ -75,15 +75,6 @@ test('plain chat gets slang without double roasting or changing a requested draf
   assert.equal(styleReply('hello', 'Hello.'), 'Hello.');
 });
 
-import {liveAddress} from '../src/lib/roast.ts';
-test('one live cue respects brief requests, drafts and quiet mode',()=>{
-  setTone('mixed');
-  assert.ok(liveAddress('hello'));
-  assert.equal(liveAddress('short answer please'),'');
-  assert.equal(liveAddress('email draft kar'),'');
-  setTone('off');
-  assert.equal(liveAddress('hello'),'');
-});
 test('ordinary annoyance does not change Gaalibaaz settings', () => {
   setTone('mixed');
   assert.equal(setBanterFromSpeech('main naraz hoon'), 'mixed');
@@ -112,9 +103,9 @@ test('deck resumes across restarts and stores only indices', () => {
     assert.ok(!Array.from(data.values()).join('').includes('Bhosdk'));
   } finally {delete globalThis.localStorage;}
 });
-test('chat and live share slang history and preserve drafts',()=>{
+test('chat rotations prioritize four families and preserve drafts',()=>{
   setTone('gaali');
-  const lines = Array.from({length:66},(_,i)=>i%2 ? styleReply('hello','Oye harami, bol!') : liveAddress('hi'));
+  const lines = Array.from({length:66},()=>styleReply('hello','Oye harami, bol!'));
   assert.ok(lines.every(x=>!x.includes('harami')));
   const ids = lines.map(x=>slangGroups.findIndex(group=>group.some(y=>y.split(',')[0]===x.split(/[!,]/)[0])));
   assert.ok(!ids.includes(-1));
@@ -139,10 +130,26 @@ test('personal joke every 3 to 5 casual replies and never on commands',()=>{
     if(hit){assert.ok(gap>=3);gap=0;}
   }
 });
-test('mixed mode shares personal counter across chat and voice',()=>{
+test('mixed chat retains personal jokes',()=>{
   setTone('off');setTone('mixed');
-  const lines=Array.from({length:5},(_,i)=>i%2 ? styleReply('aur suna','Haan be') : liveAddress('hahaha'));
+  const lines=Array.from({length:5},()=>styleReply('aur suna','Haan be'));
   assert.equal(lines.filter(line=>crushJokes.some(j=>line.endsWith(j))).length,1);
   setTone('off');
-  assert.equal(liveAddress('haha'),'');
+  assert.equal(styleReply('haha','ok'),'ok');
+});
+
+import {liveSlangRule} from '../src/lib/roast.ts';
+test('Live directly sets a weighted speaking style without a tool',()=>{
+  for(const mode of ['mixed','gaali']){
+    setTone(mode);
+    const rule=liveSlangRule();
+    assert.equal(rule.split(' / ').length,18);
+    assert.equal(rule.includes('3-5'),mode==='mixed');
+    assert.doesNotMatch(rule,/tool|fallback/i);
+    for(const word of [/bhosd/i,/gaandu/i,/l[ao]ude/i,/jhaantu/i]) assert.match(rule,word);
+  }
+  for(const mode of ['off','roast']){
+    setTone(mode);
+    assert.equal(liveSlangRule(),'');
+  }
 });

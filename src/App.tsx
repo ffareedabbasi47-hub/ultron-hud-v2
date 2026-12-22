@@ -1,4 +1,4 @@
-import { styleReply, setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
+import { styleReply, liveSlangRule, setTone, requestedRoast, taskTaunt, setBanterFromSpeech } from './lib/roast';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type {
@@ -856,9 +856,10 @@ export default function App() {
                   if (partial.banterTone) {
                     setTone(partial.banterTone);
                     const live = liveEngineRef.current;
-                    if (live?.isActive) live.sendText(partial.banterTone === 'mixed'
-                      ? 'Gaalibaaz on. Ab khud se gaali, taane, jokes aur kabhi fictional crush jokes mix kar.'
-                      : 'Gaalibaaz off. Ab gaali, jokes aur taane band.');
+                    if (live?.isActive) {
+                      const mode = {mixed:'Gaalibaaz on', gaali:'Gaali on', roast:'Roast on', off:'Gaalibaaz off'}[partial.banterTone];
+                      live.sendText([mode, liveSlangRule()].filter(Boolean).join('. '));
+                    }
                   }
                   setSettings(s => ({ ...s, ...partial }));
                 }}
