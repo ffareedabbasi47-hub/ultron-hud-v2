@@ -2,7 +2,7 @@ import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
 import { speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
-import { liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
+import { LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
 
@@ -289,7 +289,7 @@ ${liveContextLine}
 Language: User Hindi, **Hinglish**, English aur Gen-Z slang bolta hai. Dheemi awaaz mein bhi Hindi aur English code-switching sun. Names, numbers aur negation (mat, nahi) dhyaan se samajh. Chhoti pause, hesitation ya adhuri baat pe mat bol. Pehle poora sawaal sun, phir jawab ya tool call kar. Background noise ko command mat samajh. Agar risky command unclear hai toh sirf unclear hissa pooch, guess mat kar.
 ${dostStyle()}
 ${liveSlangRule()}
-In Gaalibaaz or gaali mode, speak directly in that style without any tool for casual chat. For tasks wait for the result and use its opening once. Give one continuous answer, no preamble or separate punchline.
+In Gaalibaaz or gaali mode, use requested_roast style casual before speaking in casual chat. Never speak while waiting. For tasks wait for the result and use its opening once. Give one continuous answer, no preamble or separate punchline.
 ${delivery}
 Mode: ${params.mode.toUpperCase()}.
 Rules:
@@ -316,8 +316,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             },
             ...(hasNativePc ? { tools: [{ functionDeclarations: [...allowedTools, {
               name: 'requested_roast',
-              description: 'Only for explicit requests. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
-              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali'] } }, required: ['style'] },
+              description: 'Use casual for every ordinary Gaalibaaz chat turn. Other styles only on explicit request. Use gaali for gaali de. For a roast, use the returned line once and add a fresh callback from this call. Use crush only when explicitly asked for a crush, personal or breakup roast.',
+              parameters: { type: 'OBJECT', properties: { style: { type: 'STRING', enum: ['general', 'crush', 'gaali', 'casual'] } }, required: ['style'] },
             }] }] } : {}),
             inputAudioTranscription: {},
             outputAudioTranscription: {},
@@ -327,6 +327,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     };
 
     let turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
+    const cues = new LiveCue();
     let utterance = '';
     let usedTool = false;
     ws.onmessage = async (event) => {
@@ -452,6 +453,11 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
 
               const args = fc.args || {};
               if (fc.name === 'requested_roast') {
+                if (args.style === 'casual') {
+                  const response = cues.take(turnId, utterance || 'casual');
+                  responses.push({id:fc.id, name:fc.name, response});
+                  continue;
+                }
                 const joke = requestedRoast(args.style === 'gaali' ? 'gaali de' : args.style === 'crush' ? 'crush roast' : 'roast me');
                 responses.push({ id: fc.id, name: fc.name, response: { joke: joke ?? 'Roast off hai.' } });
                 continue;

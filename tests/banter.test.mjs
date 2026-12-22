@@ -117,7 +117,7 @@ test('chat rotations prioritize four families and preserve drafts',()=>{
   }
   assert.equal(styleReply('translate verbatim','Harami, bol!'),'Harami, bol!');
 });
-test('personal joke every 3 to 5 casual replies and never on commands',()=>{
+test('personal joke every 3 to 4 casual replies and never on commands',()=>{
   const s=new BanterStreak();
   for(const text of ['saale chrome khol','bakwas mat kar','haha I am sad','lol video chala']) {
     for(let i=0;i<8;i++) assert.equal(s.step(text),false);
@@ -126,7 +126,7 @@ test('personal joke every 3 to 5 casual replies and never on commands',()=>{
   for(let i=0;i<500;i++){
     gap++;
     const hit=s.step('aur suna');
-    assert.ok(gap<=5);
+    assert.ok(gap<=4);
     if(hit){assert.ok(gap>=3);gap=0;}
   }
 });
@@ -138,18 +138,28 @@ test('mixed chat retains personal jokes',()=>{
   assert.equal(styleReply('haha','ok'),'ok');
 });
 
-import {liveSlangRule} from '../src/lib/roast.ts';
-test('Live directly sets a weighted speaking style without a tool',()=>{
-  for(const mode of ['mixed','gaali']){
-    setTone(mode);
-    const rule=liveSlangRule();
-    assert.equal(rule.split(' / ').length,18);
-    assert.equal(rule.includes('3-5'),mode==='mixed');
-    assert.doesNotMatch(rule,/tool|fallback/i);
-    for(const word of [/bhosd/i,/gaandu/i,/l[ao]ude/i,/jhaantu/i]) assert.match(rule,word);
+import {LiveCue,liveSlangRule} from '../src/lib/roast.ts';
+test('Live cycles all 150 themes and 25 crush jokes with one draw per turn',()=>{
+  setTone('off'); setTone('mixed');
+  assert.match(liveSlangRule(),/casual/);
+  let cues=new LiveCue(), gap=0;
+  const crush=[], themes=[];
+  for(let i=0;i<230;i++){
+    if(i===40) cues=new LiveCue();
+    const key=String(i);
+    const cue=cues.take(key,'aur suna');
+    assert.deepEqual(cues.take(key,'aur suna'),cue);
+    assert.ok(cue.opening);
+    gap++;
+    if(cue.crushTheme){
+      assert.ok(gap===3 || gap===4);
+      gap=0;
+      crush.push(cue.crushTheme);
+    } else themes.push(cue.theme);
   }
-  for(const mode of ['off','roast']){
-    setTone(mode);
-    assert.equal(liveSlangRule(),'');
-  }
+  assert.deepEqual(new Set(crush.slice(0,25)),new Set(crushJokes));
+  assert.equal(new Set(themes.slice(0,150)).size,150);
+  assert.deepEqual(cues.take('draft','email draft kar'),{});
+  setTone('off');
+  assert.deepEqual(cues.take('end','hello'),{});
 });

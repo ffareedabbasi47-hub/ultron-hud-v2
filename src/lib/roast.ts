@@ -83,14 +83,24 @@ function category(tool: string, args: Record<string, unknown>) {
 
 export function liveSlangRule() {
   if (tone !== 'mixed' && tone !== 'gaali') return '';
-  const sequence = Array.from({length:18}, address);
-  const personal = tone === 'mixed'
-    ? ' Har 3-5 casual replies mein ek fictional crush taana usi baat mein piro. Themes: ' +
-      Array.from({length:5}, () => rotate('live-crush', crushJokes)).join(' | ')
-    : '';
-  return 'Har casual jawab mein ek gaali naturally bol, greeting aur chhote sawaal mein bhi. Har baar agla address use kar, order ko aloud mat padhna: ' +
-    sequence.join(' / ') + '. ' + personal +
-    ' Emergency, distress, drafts, exact output aur sleep pe gaali nahi. Mode band hote hi ye rule band.';
+  return 'Har casual reply se pehle silently requested_roast style casual ek baar bula. Fresh opening ko asli jawab mein piro. User ki abhi ki baat ki ek specific detail pakad. Theme ko verbatim mat padh, unrelated ho toh chhod. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
+}
+
+// One draw per conversational turn, even if the model retries with a new call ID.
+export class LiveCue {
+  private lastTurn = '';
+  private cue: { opening?: string; theme?: string; crushTheme?: string } = {};
+  take(turn: string, input: string) {
+    if ((tone !== 'mixed' && tone !== 'gaali') || exclude.test(input) || /short answer|one word|sirf|सिर्फ/i.test(input)) return {};
+    if (this.lastTurn === turn) return this.cue;
+    this.lastTurn = turn;
+    const opening = address();
+    if (tone === 'gaali') return this.cue = { opening };
+    if (streak.step(input)) return this.cue = { opening, crushTheme: rotate('crush', crushJokes) };
+    const line = nextSlang();
+    const theme = line.slice(line.indexOf(',') + 1).trim();
+    return this.cue = { opening, theme };
+  }
 }
 
 export function requestedRoast(input: string) {
@@ -116,8 +126,10 @@ export function taskTaunt(tool: string, args: Record<string, unknown>, now = Dat
 export function attachRoastCue(tool: string, args: Record<string, unknown>, result: Record<string, unknown>) {
   if (tone === 'off' || tool === 'sleep_ultron') return result;
   if (tone === 'mixed' && result.ok !== false && !result.error) {
-    const [opening, ...theme] = mixedLine(category(tool, args)).split(', ');
-    return { ...result, _mandatory_reply_style: 'Apne jawab mein "' + opening + '" ek baar zaroor bol. Result aur taana ek hi natural sentence mein bol. File ya message mein mat daal. Theme: ' + theme.join(', ') };
+    const key = category(tool, args);
+    const line = rotate('task-style-' + key, ['context','fresh','fresh','fresh']) === 'context' ? mixedLine(key) : casualSlang();
+    const [opening, ...theme] = line.split(', ');
+    return { ...result, _mandatory_reply_style: 'Apne jawab mein "' + opening + '" ek baar zaroor bol. Result aur taana ek hi natural sentence mein bol. File ya message mein mat daal. Actual result se naya taana bana. Misal copy mat kar: ' + theme.join(', ') };
   }
   if (tone === 'gaali') {
     const status = result.ok === false || result.error ? 'Failure sach bata.' : 'Asli result bata.';

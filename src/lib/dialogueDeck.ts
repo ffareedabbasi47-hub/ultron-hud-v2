@@ -40,7 +40,7 @@ export class DialogueDeck {
 export class BanterStreak {
   private count = 0;
   private gap = this.nextGap();
-  private nextGap() { return 3 + Math.floor(Math.random() * 3); }
+  private nextGap() { return 3 + Math.floor(Math.random() * 2); }
   reset() { this.count = 0; this.gap = this.nextGap(); }
   step(input: string) {
     const skip = /\b(mat|stop|bas|band|serious|help|hurt|sad|upset|breakup|ex|crush|relationship|dard|pareshan|open|close|delete|khol|bhej|likh|send|call|install|bana|code|file|alarm|message|translate|explain|sorry|video|music|app|window|chrome|chalana|chala|kar de|karo|study|padhai|galat suna|baja)\b|छोड़|दुख|ब्रेकअप|परेशान|मदद|बंद|मत |नहीं|खोल|भेज|लिख|दर्द|चला|वीडियो|खिड़की|बजा/iu;
