@@ -25,19 +25,17 @@ function nextSlang() {
   const family = rotate('families', families);
   return rotate('slang-' + family, slangGroups[Number(family)]);
 }
-// Casual replies share a weighted rotation. Explicit gaali requests still
-// traverse all 150 lines before repeating.
-const priority = ['0', '2', '5', '7']; // bhosdk, loude, gaandu, jhaantu
-const other = families.filter(id => !priority.includes(id));
-function casualSlang() {
-  const slot = rotate('intensity', ['strong', 'strong', 'strong', 'strong', 'other']);
-  const id = slot === 'strong' ? rotate('priority', priority) : rotate('other', other);
-  return rotate('casual-' + id, slangGroups[Number(id)]);
+// HUD notices must not advance the spoken rotation. Explicit requests still
+// draw from the full 150-line bank.
+const words = ['gaandu', 'bhosdk', 'jhaatu', 'gandmare', 'loude', 'saale', 'chutiye', 'bakchod', 'kamine', 'dalle'];
+function address(channel = 'reply') {
+  const word = rotate(channel + '-ten', words);
+  const lead = rotate(channel + '-lead-' + word, ['Abe', 'Oye', 'Are', 'Sun be', '']);
+  return lead ? lead + ' ' + word : word[0].toUpperCase() + word.slice(1);
 }
-function address() { return casualSlang().split(',')[0]; }
-function mixedLine(key: string) {
+function mixedLine(key: string, channel = 'reply') {
   const line = rotate(key, bank[key]);
-  return tone === 'mixed' ? address() + line.slice(line.indexOf(',')) : line;
+  return address(channel) + line.slice(line.indexOf(','));
 }
 
 function personalComeback(input: string, answer: string) {
@@ -83,7 +81,7 @@ function category(tool: string, args: Record<string, unknown>) {
 
 export function liveSlangRule() {
   if (tone !== 'mixed' && tone !== 'gaali') return '';
-  return 'Har casual jawab mein ek seedhi dosti wali gaali zaroor bol. Joke optional hai, gaali usse independent hai. Har casual reply se pehle silently requested_roast style casual ek baar bula. Opening ke exact words ek baar asli jawab mein bol. User ki abhi ki baat ki ek specific detail pakad. Joke ka subject user ka sawaal hai. Theme se sirf andaaz le, uska topic ya line copy mat kar. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
+  return 'Har casual jawab mein ek seedhi dosti wali gaali zaroor bol. Joke optional hai, gaali usse independent hai. Har casual reply se pehle silently requested_roast style casual ek baar bula. Opening ke exact words ek baar naturally bol. Kabhi shuru mein, kabhi sentence ke beech. Har baar wahi greeting mat laga. User ki abhi ki baat ki ek specific detail pakad. Joke ka subject user ka sawaal hai. Theme se sirf andaaz le, uska topic ya line copy mat kar. Pichhla joke, setup ya punchline rephrase karke bhi mat dohra. Crush joke sirf crushTheme milne par usi detail se jod. Emergency, distress, drafts aur sleep mein ye rule band.';
 }
 
 const topics: [RegExp, string[]][] = [
@@ -136,8 +134,8 @@ export function taskTaunt(tool: string, args: Record<string, unknown>, now = Dat
   const key = category(tool, args);
   if (tone === 'off' || key === 'general' || now - lastToast < 5000) return;
   lastToast = now;
-  if (tone === 'mixed') return mixedLine(key);
-  if (tone === 'gaali') return address() + ', dekh raha hoon.';
+  if (tone === 'mixed') return mixedLine(key, 'hud');
+  if (tone === 'gaali') return address('hud') + ', dekh raha hoon.';
   return rotate(key, bank[key]);
 }
 
@@ -145,7 +143,7 @@ export function attachRoastCue(tool: string, args: Record<string, unknown>, resu
   if (tone === 'off' || tool === 'sleep_ultron') return result;
   if (tone === 'mixed' && result.ok !== false && !result.error) {
     const key = category(tool, args);
-    const line = rotate('task-style-' + key, ['context','fresh','fresh','fresh']) === 'context' ? mixedLine(key) : casualSlang();
+    const line = rotate('task-style-' + key, ['context','fresh','fresh','fresh']) === 'context' ? mixedLine(key) : address() + ', ' + jokeAngle(key.replaceAll('_', ' '));
     const [opening, ...theme] = line.split(', ');
     return { ...result, _mandatory_reply_style: 'Apne jawab mein "' + opening + '" ek baar zaroor bol. Result aur taana ek hi natural sentence mein bol. File ya message mein mat daal. Actual result se naya taana bana. Misal copy mat kar: ' + theme.join(', ') };
   }
@@ -158,7 +156,7 @@ export function attachRoastCue(tool: string, args: Record<string, unknown>, resu
   return { ...result, _mandatory_reply_style: 'Asli result aur ek desi taana bol. Phir ruk, koi agla kaam mat pooch. Misal: ' + rotate(key, bank[key]) };
 }
 
-const familiar = /nalle|nikamme|bhosd|laude|loude|gaandu|jhaantu|dalle|fuddu|baklol|भोस|लौड़े|गांडू|\b(saa?l[ae]y?|bakcho\w*|kamin\w*|haraam\w*|harami|chutiy\w*|chomu|dhakkan|gadhe|nalayak|besharam|chutiye)\b|साल[ेा]|बकचो|कमीने|हरामी|चूतिय|चुतिय|ढक्कन|गधे/i;
+const familiar = /nalle|nikamme|bhosd|laude|loude|gaandu|jhaa?ntu|jhaatu|gandmare|गांडमारे|झाटू|झांटू|दल्ले|dalle|fuddu|baklol|भोस|लौड़े|गांडू|\b(saa?l[ae]y?|bakcho\w*|kamin\w*|haraam\w*|harami|chutiy\w*|chomu|dhakkan|gadhe|nalayak|besharam|chutiye)\b|साल[ेा]|बकचो|कमीने|हरामी|चूतिय|चुतिय|ढक्कन|गधे/i;
 const exclude = /\b(emergency|grief|died|death|hurt|panic|suicid\w*|depress\w*|sad|hospital|help me|scared|breakup|accident|pain|mar gaya|udaas|pareshan|serious|password|otp|email|mail|message|whatsapp|draft|translate|translation|verbatim|exact|only|json|code only|no jokes?|stop|sorry|failed|error|gaalibaaz|roast|gaali)\b|दर्द|मौत|परेशान|गाली|दुख|उदास|मदद|मैसेज|अनुवाद|अस्पताल|मर गया|नहीं हो पाया|^\s*[\[{]|```/i;
 
 // Only decorate speech/chat for the user. Never alter tool arguments or saved content.
@@ -170,7 +168,7 @@ export function casualLine(input: string, answer: string) {
 
 export function styleReply(input: string, answer: string) {
   if ((tone === 'mixed' || tone === 'gaali') && !exclude.test(input) && !exclude.test(answer) && answer.length <= 420) {
-    answer = answer.replace(/^(?:(?:abe|oye|are|arre|अबे|ओये) +)?(?:hara+mi|हरामी)(?=[ ,!.।]|$)/i, address);
+    answer = answer.replace(/^(?:(?:abe|oye|are|arre|अबे|ओये) +)?(?:hara+mi|हरामी)(?=[ ,!.।]|$)/i, () => address());
   }
   const personal = personalComeback(input, answer);
   if (personal) return [casualLine(input, answer), answer.trim(), personal].filter(Boolean).join(' ');

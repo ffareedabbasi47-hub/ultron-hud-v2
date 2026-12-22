@@ -103,18 +103,16 @@ test('deck resumes across restarts and stores only indices', () => {
     assert.ok(!Array.from(data.values()).join('').includes('Bhosdk'));
   } finally {delete globalThis.localStorage;}
 });
-test('chat rotations prioritize four families and preserve drafts',()=>{
+test('ten spoken words rotate across Live and chat independently of HUD notices',()=>{
   setTone('gaali');
-  const lines = Array.from({length:55},()=>styleReply('hello','Oye harami, bol!'));
-  assert.ok(lines.every(x=>!x.includes('harami')));
-  const ids = lines.map(x=>slangGroups.findIndex(group=>group.some(y=>y.split(',')[0]===x.split(/[!,]/)[0])));
-  assert.ok(!ids.includes(-1));
-  assert.equal(new Set(ids).size,15);
-  for (let i=0;i<ids.length;i+=5) {
-    const batch=ids.slice(i,i+5);
-    assert.equal(new Set(batch).size,5);
-    assert.deepEqual(batch.filter(id=>[0,2,5,7].includes(id)).sort(),[0,2,5,7]);
-  }
+  const cues = new LiveCue();
+  const expected = 'gaandu bhosdk jhaatu gandmare loude saale chutiye bakchod kamine dalle'.split(' ').sort();
+  const lines = Array.from({length:100},(_,i)=>{
+    taskTaunt('open_app',{},900000+i*6000);
+    const line = i%2 ? styleReply('hello','Oye harami, bol!') : cues.take(String(i),'hello').opening;
+    return line.split(',')[0].toLowerCase().split(' ').at(-1);
+  });
+  for(let i=0;i<=90;i++) assert.deepEqual(lines.slice(i,i+10).sort(),expected);
   assert.equal(styleReply('translate verbatim','Harami, bol!'),'Harami, bol!');
 });
 test('personal joke every 3 to 4 casual replies and never on commands',()=>{
