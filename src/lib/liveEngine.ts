@@ -1,7 +1,7 @@
 import { MicLeveler, detection, captureProcessor } from './mic';
 import { voiceCommand } from './voiceCommand';
 import { PC_TOOL_DECLARATIONS, type AgentToolStep } from './gemini';
-import { wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
+import { prepareReader, discardReader, wantsWhisper, speakOutLoud, stopSpeaking, mainAudio, delivery, LIVE_WS_BASE, base64ToFloat32Pcm24 } from './onlineVoice';
 import { readyToStream, finishStream, orderedMode, orderedReply, LiveCue, liveSlangRule, requestedRoast, attachRoastCue, dostStyle } from './roast';
 
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'listening' | 'speaking' | 'paused' | 'error';
@@ -357,6 +357,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
             explicitRoast = false;
             this.clearAudioQueue();
             if (!this.paused) this.callbacks.onState('listening', 'LISTENING');
+            discardReader();
             turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
             this.typedQuestion = '';
             utterance = '';
@@ -408,6 +409,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
               if (!pending || pending.streaming) {
                 this.callbacks.onTranscript('ultron', rawTxt, turnId);
               } else if (this.options.fastReply && !this.paused && readyToStream(pending.text)) {
+                discardReader();
                 pending.streaming = true;
                 this.callbacks.onTranscript('ultron', pending.text, turnId);
                 if (pending.audio.length) {
@@ -416,6 +418,8 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
                   pending.played = true;
                   this.callbacks.onState('speaking', 'SPEAKING');
                 }
+              } else if (this.options.fastReply && !this.paused && !sc.turnComplete && /[\s,.!?।]/u.test(pending.text.trimStart())) {
+                prepareReader(wantsWhisper(pending.input));
               }
             }
           }
@@ -448,6 +452,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
                 this.callbacks.onState('speaking', 'SPEAKING');
               }
             }
+            discardReader();
             turnId = "ultron-" + Date.now() + "-" + crypto.randomUUID();
             if (!this.paused && !this.playSources.length && this.extraTimer === undefined) {
               this.callbacks.onState('listening', 'LISTENING');
@@ -813,6 +818,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
     const timer = window.setTimeout(() => { finish(); stopSpeaking(); }, Math.max(22000, line.length * 180));
     this.extraTimer = timer;
     speakOutLoud(line, {
+      fast: this.options.fastReply,
       whisper,
       onStart: () => {
         this.extraPlaying = true;
@@ -823,6 +829,7 @@ Agar koi joke bol chuka hai toh sirf uska pehla lafz badal ke phir mat bol. Har 
   }
 
   private clearAudioQueue() {
+    discardReader();
     this.reminder = undefined;
     this.cancelReminder();
     for (const s of this.playSources) {

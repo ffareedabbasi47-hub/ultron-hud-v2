@@ -153,3 +153,43 @@ test('Fast mode streams before completion without a second voice, checked mode w
     engine.disconnect();
   }
 });
+
+test('prepared reader sends no passage until validation and reuses its socket exactly once',()=>{
+  const {prepareReader,discardReader}=mod.exports;
+  configureVoice('mock','gemini-live-1');
+  const count=sockets.length;
+  prepareReader(false);
+  prepareReader(false);
+  const socket=sockets.at(-1);
+  socket.onopen();
+  socket.receive({setupComplete:{}});
+  assert.equal(socket.sent.length,1);
+  assert.equal(socket.sent[0].setup.tools,undefined);
+  speakOutLoud('Validated reply',{fast:true});
+  assert.equal(sockets.length,count+1);
+  assert.equal(socket.sent.length,2);
+  assert.equal(JSON.parse(socket.sent[1].realtimeInput.text).passage,'Validated reply');
+  discardReader();
+  assert.ok(!socket.closed);
+  stopSpeaking();
+  assert.ok(socket.closed);
+});
+
+test('interruption discards speculative setup and an unavailable reader can reconnect',()=>{
+  const {prepareReader,discardReader}=mod.exports;
+  prepareReader(false);
+  const first=sockets.at(-1);
+  discardReader();
+  assert.ok(first.closed);
+  assert.equal(first.sent.length,0);
+  prepareReader(false);
+  const failed=sockets.at(-1);
+  failed.onerror();
+  speakOutLoud('Fresh',{fast:true});
+  const fresh=sockets.at(-1);
+  assert.notEqual(failed,fresh);
+  fresh.onopen();
+  fresh.receive({setupComplete:{}});
+  assert.equal(fresh.sent.length,2);
+  stopSpeaking();
+});
